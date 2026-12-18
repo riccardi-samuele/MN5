@@ -1,95 +1,124 @@
 # MN5
 
-Serve and benchmark **Mistral 5 Nano Preview** on one **RTX 5090**. MN5 pins the model and runtime, configures CPU expert offload and runs single-stream benchmarks. [NInfer-all](https://github.com/iamwavecut/ninfer-all) supplies the inference engine, API server and CUDA kernels.
+**Run Mistral 5 Nano Preview on a single RTX 5090.** Chat in the terminal, connect a coding agent, or serve an OpenAI-compatible API from a local machine or an SSH host.
 
-**208.06 tok/s decode at 256K input** on the original code workload. Six single-stream completions, 4,096 generated tokens each, 33.29 s mean time to first token. The host CPU and RAM matter. [Inspect the six measurements](benchmarks/256k.csv) or [read the methodology](#what-20806-toks-means).
+MN5 runs one conversation at a time. The default profile leaves room for **262,144 input tokens** and **8,192 output tokens**. It keeps experts in system RAM, uses an FP8 KV cache and verifies two MTP draft tokens at a time. [NInfer-all](https://github.com/iamwavecut/ninfer-all) provides the inference engine. MN5 supplies the launcher, model profile, benchmarks and optional CUDA steering.
 
-## Start the server
+[Quick start](#quick-start) · [Terminal](#everyday-use) · [Remote GPU](#remote-gpu) · [Pi](#use-with-pi) · [API](#http-api) · [Benchmarks](BENCHMARKS.md) · [Steering](STEERING.md)
 
-On Linux x86-64 with Python 3.11+, curl, GNU tar, zstd and a CUDA 13.4 compatible driver, run the following commands. Allow at least 65 GiB of free disk and substantial system RAM. The model file alone is 61.1 GB. Review the [original model](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) and [MXFP4 conversion](https://huggingface.co/WaveCut/NemoChonk-Nano-95B-A7B-Preview-MXFP4-NInfer-all) terms before downloading.
+## Quick start
+
+On the GPU machine, install Python 3.11 or later, Git, curl, GNU tar and zstd. On Ubuntu 24.04 with a working NVIDIA driver, run the following.
 
 ```bash
+sudo apt-get update
+sudo apt-get install -y git python3 curl tar zstd
 git clone https://github.com/riccardi-samuele/MN5.git
 cd MN5
-python3 mn5.py prepare
-python3 mn5.py serve
+./mn5-server
 ```
 
-The foreground server listens on 127.0.0.1:8080. Use Ctrl+C to stop it. Run the benchmark separately with the GPU free.
+The first launch downloads the runtime and **61.1 GB of weights** to `~/.cache/mn5`. Review the [original model terms](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) and [WaveCut conversion](https://huggingface.co/WaveCut/NemoChonk-Nano-95B-A7B-Preview-MXFP4-NInfer-all) before downloading. The launcher checks SHA-256 digests and starts the server. No compilation or Python packages are needed for the default profile.
 
-From a second terminal, try a chat request.
+Leave the server running. When it prints `listening on`, open another terminal in the same checkout.
+
+```bash
+./mn5 --status
+./mn5 -p "Explain Redis streams in one paragraph."
+./mn5
+```
+
+### Hardware
+
+| Component | GPU host |
+|---|---|
+| OS | Linux x86-64, tested on Ubuntu 24.04 |
+| GPU | One RTX 5090, 32 GB VRAM, device 0 |
+| Driver | Compatible with the CUDA 13.4 runtime. Tested with 620.73.04 |
+| System RAM | Budget 96 GiB or more for a first deployment. This is a planning estimate. We measured 44.6 GiB pinned for experts alone |
+| Storage | Allow 65 GiB free for the default runtime and model |
+| CPU | The default profile uses 12 CPU workers. Memory bandwidth and PCIe speed affect throughput |
+
+A client using SSH needs Python 3.11+, OpenSSH and this checkout. Only the server machine downloads the weights.
+
+## Everyday use
+
+| Command | What it does |
+|---|---|
+| `./mn5-server` | Start the local API, downloading missing files on first use |
+| `./mn5` | Start a conversation with the running server |
+| `./mn5 -p "What is a radix tree?"` | Stream one answer and exit |
+| `./mn5 --effort high -n 8192` | Open chat with more reasoning and a larger response budget |
+| `./mn5 --status` | Check the model and context size without generating text |
+| `./mn5 remote gpu` | Forward a running server through an SSH alias |
+| `python3 mn5.py prepare` | Download and verify the runtime and weights ahead of time |
+
+Type `/clear` to start a new conversation or `/exit` to leave the chat. The client keeps messages in memory until you clear or exit. The server stays available. To stop it, press Ctrl+C in the server terminal and repeat if prompted.
+
+Use `./mn5-server --root /mnt/models/mn5 --port 9000` for another disk or port. In the client, use `./mn5 --port 9000`. The output budget includes reasoning tokens. Choose `low`, `high` or `max` with `--effort`.
+
+## Remote GPU
+
+Set up an SSH alias such as `gpu` with a verified host key. Install the same dependencies and clone MN5 on the GPU host. Clone MN5 on the client too. From the client checkout, choose **one** of these commands.
+
+```bash
+# Start the server in the remote checkout and forward its API
+./mn5 remote --start /workspace/MN5 gpu
+
+# Or connect to a server that is already running on the GPU host
+./mn5 remote gpu
+```
+
+Replace `/workspace/MN5` with the remote checkout's absolute path. Leave the SSH terminal open. Run `./mn5` in another local terminal after the model loads. For a custom configuration, put SSH options before the host and server options after it.
+
+```bash
+./mn5 remote --port 9000 --remote-port 8080 --start /workspace/MN5 gpu --root /mnt/models/mn5
+```
+
+Closing a tunnel to an existing server leaves that server running. Closing SSH does not pause a cloud instance. Manage GPU billing separately.
+
+## Use with Pi
+
+With Pi installed and the API reachable, run these commands on the client. The profile lives in its own directory and leaves your regular Pi settings intact.
+
+```bash
+python3 pi_profile.py
+PI_CODING_AGENT_DIR="$HOME/.mn5/pi" pi --provider mn5 --model nemochonk-nano --thinking low
+```
+
+For another forwarded port, pass `--port` to the profile generator. If you already have a different profile there, use `--dir` and set `PI_CODING_AGENT_DIR` to the same directory.
+
+## HTTP API
+
+Use `http://127.0.0.1:8080/v1` as the base URL and `nemochonk-nano` as the model ID. The server listens on loopback without authentication. Keep the port private and use SSH for remote access.
 
 ```bash
 curl -fsS http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
-  -d '{"model":"nemochonk-nano","messages":[{"role":"user","content":"Write a Python binary search."}],"max_tokens":1024,"reasoning_effort":"low","temperature":0}'
+  -d '{"model":"nemochonk-nano","messages":[{"role":"user","content":"Write a Python binary search."}],"reasoning_effort":"low","max_tokens":1024}'
 ```
 
-Use `--port 9000` to change the port. The server binds to loopback with no authentication. The launcher selects GPU 0. Downloads go to `~/.cache/mn5` by default. Pass the same `--root /path/to/cache` to each command for a different location. Startup reads the model file to verify its SHA-256 before launching.
+## Performance
 
-## Benchmark on your machine
+**208.06 tok/s decode** across six 4,096-token completions, each following 262,144 fresh input tokens. Mean time to first token was 33.29 s. The test host paired one RTX 5090 with an AMD EPYC 9754 and PCIe 5.0 x16. The original code corpus was private.
 
-Stop any running server first. The runner starts its own process and stops it when done. Use a new output directory each time. Keep raw logs private.
+The downloadable CPython workload reached 206.10 tok/s without steering and 204.22 tok/s at strength 0.1. One baseline response ended early. [Methodology and commands](BENCHMARKS.md) · [Original measurements](benchmarks/256k.csv) · [Public workload](benchmarks/steering.csv)
+
+## Optional steering
+
+The [steering guide](STEERING.md) covers the extra CUDA build, the included bilingual vector and how to measure its effects. After building the native server, use the following command instead of the default launch.
 
 ```bash
-python3 mn5.py plan
-python3 mn5.py corpus
-python3 mn5.py run --suite smoke --arms mtp2 --output runs/smoke
-python3 mn5.py run --output runs/256k
-python3 report.py runs/256k
+./mn5-server --vector vectors/contrast-v1.f32 --scale 0.1
 ```
 
-The public workload uses selected library files from the verified [CPython 3.12.3 source archive](https://www.python.org/ftp/python/3.12.3/Python-3.12.3.tar.xz). The resulting UTF-8 corpus has SHA-256 `ea73a355522f0ee337924038b538fd2f8a0e0b280284b715b288cfd45412667d`. Use `--corpus FILE` with run for your own text. MN5 tokenizes blocks locally through NInfer-all and constructs each prompt to the exact input length.
+## Troubleshooting
 
-The default run asks three questions, checks retrieval of three values at 5%, 50% and 95% of the context, then tests a simulated tool call. Use `--runs 2` to repeat on a fresh process or `--arms plain mtp2` to compare against speculative decoding disabled. The report counts early stops separately and computes aggregate speed on full completions. Its sustained threshold field applies only to the 128K long suite.
+- **Connection refused** — Wait for the server to finish checking and loading the model. Check the port on both ends with `./mn5 --status`.
+- **Interrupted download** — Run the same command again. The downloader resumes partial files.
+- **No visible answer** — Try `./mn5 --effort low -n 8192` to leave more room for the final answer.
+- **Out of memory** — Close other GPU workloads and check system RAM as well as VRAM. A benchmark starts its own server, so stop the interactive server first.
 
-## What 208.06 tok/s means
+## Credits
 
-The original experiment ran on one RTX 5090 (32 GB, 575 W), PCIe 5.0 x16, AMD EPYC 9754, 241.6 GiB container RAM limit, NVIDIA driver 620.73.04. About 44.6 GiB of host memory was pinned for weights alone. Desktop CPU and memory performance can change results substantially.
-
-| Server capacity | Requests | Decode tok/s | Mean first token | Mean client time |
-|---:|---:|---:|---:|---:|
-| 532,480 | 3 | 207.95 | 33.17 s | 52.98 s |
-| 270,336 (default) | 3 | 208.17 | 33.41 s | 53.21 s |
-| Combined | 6 | 208.06 | 33.29 s | 53.09 s |
-
-Each request processed **262,144 fresh input tokens** with no prefix reuse. Three questions covered code review, test writing and debugging. Input and output token hashes matched per question across two launches on the same host. The larger launch had already run 128K prompts. Expert cache state could vary. Temperature was zero, seed 42, high reasoning effort. Generated token counts include reasoning.
-
-Individual results ranged from **196.43 to 223.31 tok/s**. Decode counts 4,095 intervals per completion and excludes prefill. The combined rate divides total intervals by total decode seconds. Draft acceptance was 73.86%. Speed depends on text and speculation success.
-
-The original input included a private project snapshot and Python library files. The public CPython workload has [separate GPU measurements with and without steering](STEERING.md#rtx-5090-results). The CSV lets anyone check the original arithmetic and hash consistency. It cannot reconstruct private prompts or independently validate hardware.
-
-```bash
-python3 benchmarks/verify.py
-python3 -m pytest -q  # optional, requires pytest
-```
-
-## Profile and credits
-
-[The pinned profile](nano.json) selects NInfer-all 2026-12-18.13 and the WaveCut MXFP4 conversion. MN5 uses host expert residency, automatic DMA sharing, 12 CPU workers, FP8 KV cache, one sequence and two MTP drafts with a 0.5 probability floor. The default 270,336 positions leave 8,192 positions beyond the input for generation and speculation.
-
-MN5 provides the launcher, tuned profile, benchmark and reporting tools. The engine, weights and CPython source archive are downloaded separately from their respective publishers. Their terms apply independently.
-
-## Remote GPU
-
-Clone MN5 and run `python3 mn5.py prepare` on your Linux GPU host. Set up a trusted SSH alias such as `gpu` with its user, port, identity and verified host key. On the client, choose one of these commands.
-
-```bash
-# Start the server on the GPU host and forward it to your laptop
-python3 remote.py --start /workspace/MN5 gpu --root /workspace/mn5-cache
-
-# Or connect to an existing server, leaving it running on disconnect
-python3 remote.py gpu
-```
-
-Use the same cache directory you prepared on the remote host. Point your OpenAI-compatible client at `http://127.0.0.1:8080/v1`, model `nemochonk-nano`. Wait for `curl -fsS http://127.0.0.1:8080/v1/models` to succeed. Put SSH options before the host, server options after it. Press Ctrl+C twice within five seconds if the foreground server asks for confirmation. SSH disconnects never pause or release a cloud GPU. Check billing separately.
-
-## Pi and steering
-
-Run `python3 pi_profile.py` on your client, then start Pi using the isolated provider below. Use `--port` with the profile generator to match a custom tunnel. The local API credential is a placeholder. Keep the port private.
-
-```bash
-PI_CODING_AGENT_DIR="$HOME/.mn5/pi" pi --provider mn5 --model nemochonk-nano --thinking low
-```
-
-[Build and evaluate experimental CUDA steering](STEERING.md) to compare post-FFN projection strengths with the unmodified model. The same profile works over SSH and directly on the GPU host.
+[Mistral AI](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) released Nano. [WaveCut](https://github.com/iamwavecut/ninfer-all) provides NInfer-all and the MXFP4 conversion. [DwarfStar](https://github.com/antirez/ds4) inspired the terminal workflow and directional steering approach. [nano.json](nano.json) records the exact runtime release, artifact revision and checksums.

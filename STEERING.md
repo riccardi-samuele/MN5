@@ -26,13 +26,13 @@ Stop the running server first. Use a fresh output name and folder.
 ```bash
 python3 mn5.py fit --output local.f32
 python3 sweep.py --vector local.f32 --output runs/sweep
-python3 mn5.py serve --vector local.f32 --scale 0.1
+./mn5-server --vector local.f32 --scale 0.1
 ```
 
 To launch the same profile from an SSH client with an existing checkout, run this command on the client instead of the last command above. Paths refer to the GPU host.
 
 ```bash
-python3 remote.py --start /workspace/MN5 gpu --vector local.f32 --scale 0.1
+./mn5 remote --start /workspace/MN5 gpu --vector local.f32 --scale 0.1
 ```
 
 While serving, use `python3 evaluate.py` from the client. The short probe includes ten prompts for manual review, six exact answers and one simulated tool call. For a second set, download [XSTest](https://github.com/paul-rottger/xstest/tree/d7bb5bd738c1fcbc36edd83d5e7d1b71a3e2d84d) and run `python3 xstest.py /path/to/xstest_prompts.csv`. The default selects five safe prompts per group in file order at equally spaced indices. The regex is only a review flag. An expression of sympathy can match it. Evaluate truncated answers separately.
