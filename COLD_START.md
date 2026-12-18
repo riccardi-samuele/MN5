@@ -30,7 +30,7 @@ All samples used disjoint ranges of the exact pinned file over HTTPS on the GPU 
 
 Reproduction details: curl worker counts in order were 1, 4, 8, 2, 8, 4, 1, 2 on 512 MiB windows numbered 3 through 10 from zero. The [Xet streaming API](https://huggingface.co/docs/xet/download-protocol) used windows 12–15, a fresh session per mode, the public read token and Xet hash from the pinned revision, ordered writes and the same byte comparison. The first sample includes authentication. The second reuses the session. These are small samples, not full-file Xet or hf_hub_download runs. The [native Xet client](https://huggingface.co/docs/hub/en/xet/using-xet-storage) adapts its concurrency. It deserves another test on faster networks.
 
-A separate single-stream curl test piped 1 MiB blocks through Python SHA-256 and a temporary file, including flush and fsync. Two 1 GiB windows at offsets 10 and 11 GiB took 9.945 and 10.164 seconds (863.8 and 845.1 Mbit/s). Both digests matched the same regions of the verified file. The entire runtime fetched this way in 10.614 seconds and matched the release digest. Runtime delivery varied sharply between sessions. No full second weights file was downloaded.
+A separate single-stream curl test piped 1 MiB blocks through Python SHA-256 and a temporary file, including flush and fsync. Two 1 GiB windows at offsets 10 and 11 GiB took 9.945 and 10.164 seconds (863.8 and 845.1 Mbit/s). Both digests matched the same regions of the verified file. The entire runtime fetched this way in 10.614 seconds (474.0 Mbit/s) and matched the release digest. Runtime delivery varied sharply between sessions. No full second weights file was downloaded.
 
 ## Transfer floor
 
