@@ -1,0 +1,26 @@
+{
+  "model": "nemochonk-nano",
+  "release": "2026-12-18.13",
+  "server_sha256": "1ceb682ca9b4b65e8f1e610dff2232a8c09fdaa1c9c4b3e4eeee36221bd9d06a",
+  "archive": "ninfer-linux-x64-cuda13.4-sm75-80-86-89-120a-03df1d06a628.tar.zst.001",
+  "archive_sha256": "2dd1837cd6a2d4bfc26e43da570aefecdcb4a50baa44d1a339c4b35dad780b88",
+  "repository": "WaveCut/NemoChonk-Nano-95B-A7B-Preview-MXFP4-NInfer-all",
+  "revision": "55c9994c9eede4b72edbbdb9d7a66b7f0c0570c0",
+  "weights": "NemoChonk-Nano-95B-A7B-Preview-MXFP4-ninferall-v4.ninfer",
+  "bytes": 61109582336,
+  "sha256": "338618b4d8ea0ba27971d6a056d34973370f1146a64d50aefc6ea2430c1f4792",
+  "arms": {
+    "plain": [0, 0],
+    "mtp2": [2, 0.5],
+    "open2": [2, 0],
+    "mtp1": [1, 0.5],
+    "mtp3": [3, 0.5]
+  },
+  "suites": {
+    "smoke": [[4096, 128]],
+    "screen": [[64000, 128], [64000, 256], [128000, 256]],
+    "pilot": [[4096, 128], [64000, 256], [131072, 4096]],
+    "depth": [[131072, 4096]],
+    "long": [[120000, 4096], [131072, 4096]]
+  }
+}

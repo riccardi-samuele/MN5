@@ -1,0 +1,390 @@
+#!/usr/bin/env python3
+"""Serve and benchmark Mistral 5 Nano on one RTX 5090."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import shutil
+import socket
+import statistics
+import subprocess
+import tarfile
+import time
+import urllib.request
+
+HERE = Path(__file__).resolve().parent
+PROFILE = json.loads((HERE / 'nano.json').read_text())
+SOURCE = 'Python-3.12.3.tar.xz'
+SOURCE_SHA = '56bfef1fdfc1221ce6720e43a661e3eb41785dd914ce99698d8c7896af4bdaa1'
+GIB = 1024**3
+# Keep the pinned profile unchanged for the original receipts.
+WIDE = {
+    'wide': [(131072, 4096), (262144, 4096), (524288, 4096)],
+    '256k': [(262144, 4096)],
+    '512k': [(524288, 4096)],
+    '1m': [(1040384, 4096)],
+}
+SUITES = {**PROFILE['suites'], **WIDE}
+QUESTIONS = (
+    'Describe this document and give a detailed technical review of its software reliability patterns.',
+    'Analyze its deployment patterns and provide concrete recommendations and example Python code.',
+    'Explain its retry, validation and cleanup concerns with implementation examples.',
+    'Write a complete Python test suite for the failure paths in this repository.',
+    'Debug potential race conditions in this project and provide complete patches with tests.',
+    'Design a tool-driven migration plan for this repository and implement the tools with tests.',
+)
+
+
+def check(path, expected):
+    with path.open('rb') as stream:
+        if hashlib.file_digest(stream, 'sha256').hexdigest() != expected:
+            raise ValueError(f'SHA-256 mismatch: {path}')
+
+
+def fetch(url, path, digest):
+    if path.exists():
+        check(path, digest)
+        return
+    partial = path.with_suffix(path.suffix + '.part')
+    subprocess.run(['curl', '--fail', '--location', '--retry', '3', '--continue-at', '-',
+                    '--output', str(partial), url], check=True)
+    check(partial, digest)
+    partial.rename(path)
+
+
+def binary(root):
+    return root / PROFILE['archive'].removesuffix('.tar.zst.001') / 'ninfer-serve'
+
+
+def install(root, with_weights):
+    root.mkdir(exist_ok=True, parents=True)
+    p = PROFILE
+    weights = root / p['weights']
+    need = 4 * GIB if not binary(root).exists() else 0
+    if with_weights and not weights.exists():
+        partial = weights.with_suffix('.ninfer.part')
+        need += p['bytes'] - (partial.stat().st_size if partial.exists() else 0)
+    if shutil.disk_usage(root).free < need + 2 * GIB:
+        raise RuntimeError(f'Insufficient space, need {need/GIB+2:.1f} GiB free')
+    archive = root / p['archive']
+    fetch(f"https://github.com/iamwavecut/ninfer-all/releases/download/{p['release']}/{archive.name}",
+          archive, p['archive_sha256'])
+    if not binary(root).exists():
+        subprocess.run(['tar', '--zstd', '-xf', str(archive), '-C', str(root)], check=True)
+    verify_build(root)
+    if with_weights:
+        fetch(f"https://huggingface.co/{p['repository']}/resolve/{p['revision']}/{weights.name}",
+              weights, p['sha256'])
+
+
+def verify_build(root):
+    check(binary(root), PROFILE["server_sha256"])
+    version = subprocess.check_output([binary(root), '--version'], text=True, stderr=subprocess.STDOUT)
+    if version.strip() != f"ninfer-serve {PROFILE['release']}+03df1d0":
+        raise RuntimeError('Unexpected NInfer build')
+    print(version.strip(), flush=True)
+
+
+def command(root, arm, workers, capacity, port):
+    drafts, floor = PROFILE['arms'][arm]
+    args = [str(binary(root)), str(root / PROFILE['weights']), '--model-id', PROFILE['model'],
+            '--host', '127.0.0.1', '--port', str(port), '--max-context', str(capacity),
+            '--max-concurrency', '1', '--expert-residency', 'host', '--kv-dtype', 'fp8',
+            '--expert-dma-share', 'auto', '--expert-cpu-threads', str(workers)]
+    if not drafts:
+        return args + ['--spec', 'none']
+    return args + ['--spec', 'mtp', '--draft-tokens', str(drafts), '--draft-min-p', str(floor)]
+
+
+def request(port, route, payload=None, timeout=600):
+    data = None if payload is None else json.dumps(payload, separators=(',', ':')).encode()
+    req = urllib.request.Request(f'http://127.0.0.1:{port}/{route}', data=data,
+                                 headers={'Content-Type': 'application/json'})
+    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout) as r:
+        return json.load(r)
+
+
+def prepare_corpus(root):
+    """Build the public workload from verified CPython sources, without extraction."""
+    root.mkdir(exist_ok=True, parents=True)
+    fetch('https://www.python.org/ftp/python/3.12.3/' + SOURCE, root / SOURCE, SOURCE_SHA)
+    with tarfile.open(root / SOURCE, 'r:xz') as archive:
+        files = sorted((m for m in archive if m.isfile() and m.name.startswith('Python-3.12.3/Lib/')
+                        and m.name.endswith('.py') and '/test' not in m.name), key=lambda m: m.name)
+        parts = []
+        size = 0
+        for member in files:
+            data = archive.extractfile(member).read().decode('utf-8')
+            parts.append('\n\n# File: ' + member.name + '\n' + data)
+            size += len(data)
+            if size >= 6_000_000:
+                break
+    corpus = ''.join(parts).encode()
+    path = root / 'corpus.txt'
+    path.write_bytes(corpus)
+    print(hashlib.sha256(corpus).hexdigest(), path)
+
+
+def prompt(call, corpus, size, case, *, markers=None):
+    # Split the server's own chat envelope at the user message, preserving its control IDs.
+    marker = 'MN5_PAYLOAD_HERE'
+    rendered = call('apply-template', dict(model=PROFILE['model'], reasoning_effort='high',
+                    messages=[dict(role='user', content=marker)]))['prompt']
+    before, after = rendered.split(marker)
+    def encode(text, special=False):
+        return call('tokenize', dict(content=text, parse_special=special))['tokens']
+    head = encode(before, True) + encode(f'Benchmark {case}. Repository snapshot:\n')
+    question = QUESTIONS[case]
+    if markers:
+        question = ('Find the exact values of the three MN5_CHECK records ALPHA, BRAVO and CHARLIE '
+                    'in this document. Reply with the three values in that order, separated by spaces. '
+                    'Do not include any explanation.')
+    tail = encode('\n\n' + question) + encode(after, True)
+    room = size - len(head) - len(tail)
+    if not 0 < room <= len(corpus):
+        raise ValueError('Corpus or prompt length incompatible with requested depth')
+    ids = head + corpus[:room] + tail
+    if markers:
+        for fraction, (name, value) in zip((5, 50, 95), markers.items(), strict=True):
+            block = encode(f'\n\nMN5_CHECK {name} = {value}\n\n')
+            pos = size * fraction // 100
+            if pos <= len(head) or pos + len(block) >= size - len(tail):
+                raise ValueError('Invalid marker placement')
+            ids[pos:pos+len(block)] = block
+    return ids
+
+
+def retrieval(call, corpus, size, run, limit=1024):
+    markers = {key: hashlib.sha256(f'{size}-{run}-{key}'.encode()).hexdigest()[:10]
+               for key in ('ALPHA', 'BRAVO', 'CHARLIE')}
+    ids = prompt(call, corpus, size, 0, markers=markers)
+    response = call('completion', dict(prompt=ids, n_predict=limit, temperature=0, seed=42,
+                                       cache_prompt=False, return_tokens=True, stream=False))
+    timing = response['timings']
+    if (response['tokens_cached'] or timing['cache_n'] or response['truncated']
+            or not size == response['tokens_evaluated'] == timing['prompt_n']):
+        raise ValueError('Invalid retrieval context')
+    text = call('detokenize', dict(tokens=response['tokens']))['content']
+    if '[THINK]' in text and '[/THINK]' not in text:
+        text = ''
+    text = text.rsplit('[/THINK]', 1)[-1].removesuffix('</s>').strip()
+    hits = [value in text for value in markers.values()]
+    return dict(prompt=size, requested=limit, hits=hits,
+                input_hash=hashlib.sha256(json.dumps(ids).encode()).hexdigest(),
+                exact=text == ' '.join(markers.values()),
+                generated=response['tokens_predicted'], stop=response['stop_type'],
+                prompt_ms=timing['prompt_ms'])
+
+
+def measure(call, ids, limit, draft):
+    start = time.monotonic()
+    out = call('completion', dict(prompt=ids, n_predict=limit, temperature=0, seed=42,
+                                  cache_prompt=False, return_tokens=True, stream=False))
+    elapsed = time.monotonic() - start
+    t = out['timings']
+    n, ms = t['predicted_n'], t['predicted_ms']
+    proposed, accepted = t.get('draft_n', 0), t.get('draft_n_accepted', 0)
+    if (out['truncated'] or out['tokens_cached'] or t['cache_n'] or
+            not (t['prompt_n'] == len(ids) == out['tokens_evaluated'])):
+        raise ValueError('Invalid cold prompt accounting')
+    if (n != out['tokens_predicted'] or not 1 <= n <= limit or
+            not 0 <= accepted <= proposed or (bool(proposed) != draft and n > 1) or
+            not math.isfinite(ms) or ms < 0 or (n > 1 and not ms > 0)):
+        raise ValueError('Invalid decode counters or unexpected MTP state')
+    rate = (n-1)*1000/ms if ms else 0
+    if not math.isclose(rate, t['predicted_per_second'], rel_tol=1e-4):
+        raise ValueError('Native rate mismatch')
+    return dict(prompt=len(ids), requested=limit, generated=n, stop=out['stop_type'],
+                complete=n == limit and out['stop_type'] == 'limit', decode_ms=ms, tps=rate,
+                prompt_ms=t['prompt_ms'], elapsed_s=elapsed, proposed=proposed, accepted=accepted,
+                input_hash=hashlib.sha256(json.dumps(ids).encode()).hexdigest(),
+                output_hash=hashlib.sha256(json.dumps(out['tokens']).encode()).hexdigest())
+
+
+def tool_probe(call):
+    tool = dict(type='function', function=dict(name='read_fixture', description='Read a test file',
+                parameters=dict(type='object', properties={'path': {'type': 'string'}}, required=['path'])))
+    messages = [dict(role='user', content='Use read_fixture for demo.txt and return its exact contents.')]
+    def chat():
+        out = call('v1/chat/completions', dict(model=PROFILE['model'], messages=messages,
+                   tools=[tool], max_tokens=1024, temperature=0, reasoning_effort='low'))
+        return out['choices'][0]['message']
+    reply = chat()
+    calls = reply.get('tool_calls', [])
+    if len(calls) != 1:
+        return False
+    fn = calls[0]['function']
+    if fn['name'] != 'read_fixture' or json.loads(fn['arguments']) != {'path': 'demo.txt'}:
+        return False
+    messages.extend([reply, dict(role='tool', tool_call_id=calls[0]['id'], content='Orchid-5319')])
+    return 'Orchid-5319' in (chat().get('content') or '')
+
+
+def summarize(rows):
+    full = [r for r in rows if r['complete']]
+    if not full:
+        return {'completed': 0, 'attempts': len(rows)}
+    return dict(completed=len(full), attempts=len(rows),
+                aggregate=1000*sum(r['generated']-1 for r in full)/sum(r['decode_ms'] for r in full),
+                median=statistics.median(r['tps'] for r in full), worst=min(r['tps'] for r in full))
+
+
+def case_ids(suite, size, run):
+    if suite in WIDE:
+        ids = [0, 3, 4] if size != 1040384 else [0]
+    elif suite == 'long':
+        ids = list(range(len(QUESTIONS)))
+    elif suite in ('pilot', 'depth') and size == 131072:
+        ids = [0, 3, 4]
+    else:
+        return [0]
+    offset = run % len(ids)
+    return ids[offset:] + ids[:offset]
+
+
+def trial(args, arm, workers, run, folder, write):
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1', 0))
+        port = sock.getsockname()[1]
+    launch = command(args.root, arm, workers, args.capacity, port)
+    launch += ['--request-log-jsonl', str(folder / f'{arm}-{workers}-{run}.jsonl')]
+    meta = dict(arm=arm, workers=workers, run=run, capacity=args.capacity)
+    with (folder / f'{arm}-{workers}-{run}.log').open('x') as log:
+        proc = subprocess.Popen(launch, stdout=log, stderr=subprocess.STDOUT,
+                                env={**os.environ, 'CUDA_VISIBLE_DEVICES': '0'})
+        try:
+            deadline = time.monotonic() + 300
+            while proc.poll() is None and time.monotonic() < deadline:
+                try:
+                    models = request(port, 'v1/models', timeout=3)['data']
+                    if any(m['id'] == PROFILE['model'] and m['max_model_len'] == args.capacity
+                           for m in models):
+                        break
+                except OSError:
+                    pass
+                time.sleep(1)
+            else:
+                raise RuntimeError(f'NInfer startup failed, inspect {log.name}')
+            def call(route, payload):
+                return request(port, route, payload)
+            corpus = []
+            minimum = max(size for size, _ in SUITES[args.suite])
+            for start in range(0, len(args.text), 128000):
+                chunk = args.text[start:start + 128000]
+                corpus.extend(call('tokenize', dict(content=chunk, parse_special=False))['tokens'])
+                if len(corpus) >= minimum:
+                    break
+            for size, limit in SUITES[args.suite]:
+                if args.retrieval_only:
+                    write(dict(meta, kind='retrieval', **retrieval(call, corpus, size, run, limit)))
+                    continue
+                rows = []
+                for case in case_ids(args.suite, size, run):
+                    ids = prompt(call, corpus, size, case)
+                    row = measure(call, ids, limit, bool(PROFILE['arms'][arm][0]))
+                    write(dict(meta, kind='request', case=case, **row))
+                    rows.append(row)
+                write(dict(meta, kind='summary', hardware=hardware(), prompt=size, requested=limit, **summarize(rows)))
+                if args.suite in WIDE:
+                    write(dict(meta, kind='retrieval', **retrieval(call, corpus, size, run)))
+            try:
+                passed = tool_probe(call)
+            except (ValueError, KeyError, TypeError, IndexError, OSError):
+                passed = False
+            write(dict(meta, kind='tool', passed=passed))
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(30)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait()
+
+
+def hardware():
+    info = dict(cpu_affinity=sorted(os.sched_getaffinity(0)))
+    if shutil.which('nvidia-smi'):
+        fields = 'name,driver_version,memory.total,memory.free,power.limit,power.draw,temperature.gpu,pcie.link.gen.current,pcie.link.width.current'
+        probe = subprocess.run(['nvidia-smi', '--query-gpu='+fields, '--format=csv,nounits'],
+                               text=True, capture_output=True, timeout=10)
+        info['gpu'] = probe.stdout.splitlines()
+    return info
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=['plan', 'runtime', 'prepare', 'corpus', 'serve', 'run'])
+    parser.add_argument('--port', type=int, default=8080, help='Local server port')
+    parser.add_argument('--corpus', type=Path, help='UTF-8 benchmark text instead of corpus.txt')
+    parser.add_argument('--root', type=Path, default=Path.home()/'.cache/mn5')
+    parser.add_argument('--retrieval-only', action='store_true', help='Repeat only the context probes with a 4096-token answer budget')
+    parser.add_argument('--output', type=Path)
+    parser.add_argument('--suite', choices=SUITES, default='256k', help='Benchmark suite (default: 256k)')
+    parser.add_argument('--capacity', type=int, choices=[65536, 131072, 139264, 270336, 532480, 1048576])
+    parser.add_argument('--arms', nargs='+', choices=PROFILE['arms'], help='Default: mtp2 for 256k, plain and mtp2 otherwise')
+    parser.add_argument('--workers', type=int, nargs='+', choices=[8, 12, 16], default=[12])
+    parser.add_argument('--runs', type=int, choices=range(1, 7), default=1)
+    args = parser.parse_args()
+    args.root = args.root.resolve()
+    if args.action in ('runtime', 'prepare'):
+        install(args.root, args.action == 'prepare')
+        return
+    if args.action == 'corpus':
+        prepare_corpus(args.root)
+        return
+    if args.action == 'serve':
+        if not 1 <= args.port <= 65535:
+            parser.error('Invalid TCP port')
+        if args.arms or args.capacity or args.workers != [12] or args.suite != '256k':
+            parser.error('serve uses the fixed 256K profile')
+        verify_build(args.root)
+        check(args.root / PROFILE['weights'], PROFILE['sha256'])
+        cmd = command(args.root, 'mtp2', 12, 270336, args.port)
+        os.execve(cmd[0], cmd, {**os.environ, 'CUDA_VISIBLE_DEVICES': '0'})
+        return
+    if args.retrieval_only and args.suite not in WIDE:
+        parser.error('Retrieval requires an extended context suite')
+    if args.arms is None:
+        args.arms = ['mtp2'] if args.suite == '256k' else ['plain', 'mtp2']
+    cases = SUITES[args.suite]
+    if args.capacity is None:
+        args.capacity = max(n for n, _ in cases) + 8192 if args.suite in WIDE else 139264
+    if any(n+k+4 > args.capacity for n, k in cases):
+        parser.error('Capacity too small for prompt, output and MTP')
+    variants = [(a, w) for a in args.arms for w in args.workers]
+    if len(set(variants)) != len(variants):
+        parser.error('Duplicate configuration')
+    schedule = [(arm, workers, run) for run in range(args.runs)
+                for arm, workers in (variants if run % 2 == 0 else variants[::-1])]
+    if args.action == 'plan':
+        print(json.dumps(dict(schedule=schedule, cases=cases, capacity=args.capacity,
+                              requests=0 if args.retrieval_only else len(schedule)*sum(len(case_ids(args.suite, n, 0)) for n, _ in cases),
+                              retrievals=len(schedule)*len(cases) if args.suite in WIDE else 0,
+                              weights_bytes=PROFILE['bytes']), indent=2))
+        return
+    if not args.output:
+        parser.error('run requires a new --output directory')
+    path = args.corpus or args.root / 'corpus.txt'
+    if not path.is_file():
+        parser.error('Run the corpus command first or pass --corpus FILE')
+    args.text = path.read_bytes().decode('utf-8')
+    verify_build(args.root)
+    check(args.root / PROFILE['weights'], PROFILE['sha256'])
+    args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    with (args.output / 'results.jsonl').open('x') as out:
+        def write(row):
+            print(json.dumps(row, allow_nan=False), file=out, flush=True)
+            os.fsync(out.fileno())
+            print(row, flush=True)
+        write(dict(kind='plan', hardware=hardware(), profile=PROFILE, suite=args.suite, schedule=schedule,
+                   retrieval_only=args.retrieval_only,
+                   corpus=hashlib.sha256(args.text.encode()).hexdigest()))
+        for arm, workers, run in schedule:
+            trial(args, arm, workers, run, args.output, write)
+
+
+if __name__ == '__main__':
+    main()
