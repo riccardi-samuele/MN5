@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Serve and benchmark Mistral 5 Nano on one RTX 5090."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import http.client
+import urllib.error
 import hashlib
 import json
 import math
@@ -60,25 +64,123 @@ def binary(root):
     return root / PROFILE['archive'].removesuffix('.tar.zst.001') / 'ninfer-serve'
 
 
-def install(root, with_weights):
-    root.mkdir(exist_ok=True, parents=True)
+def fetch_weights(url, path, digest, size, runtime=None):
+    """Stream one pinned file, retaining a contiguous prefix across retries."""
+    if path.exists():
+        check(path, digest)
+        return
+    partial = path.with_suffix(path.suffix + '.part')
+    if partial.is_symlink():
+        raise ValueError('Refusing symlinked partial download')
+    started = last = time.monotonic()
+    sha = hashlib.sha256()
+    with partial.open('r+b' if partial.exists() else 'x+b') as out:
+        if os.fstat(out.fileno()).st_size > size:
+            raise ValueError(f'Oversized partial download: {partial}')
+        while chunk := out.read(1024**2):
+            sha.update(chunk)
+        for attempt in range(4):
+            offset = out.tell()
+            if offset == size:
+                break
+            if runtime and runtime.done():
+                runtime.result()
+            headers = {'Range': f'bytes={offset}-'} if offset else {}
+            try:
+                response = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45)
+            except urllib.error.HTTPError as error:
+                error.close()
+                if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                    raise
+            except (OSError, http.client.HTTPException):
+                if attempt == 3:
+                    raise
+            else:
+                with response:
+                    if response.status == 206:
+                        if response.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}':
+                            raise ValueError('Unexpected Content-Range for weights')
+                    elif response.status == 200:
+                        offset = 0
+                    else:
+                        raise ValueError(f'Unexpected HTTP status {response.status}')
+                    length = response.headers.get('Content-Length')
+                    if length is not None and int(length) != size - offset:
+                        raise ValueError('Incorrect weight download length')
+                    if not offset and out.tell():
+                        out.seek(0)
+                        out.truncate()
+                        sha = hashlib.sha256()
+                    while True:
+                        try:
+                            chunk = response.read(1024**2)
+                        except (OSError, http.client.HTTPException):
+                            if attempt == 3:
+                                raise
+                            break
+                        if not chunk:
+                            break
+                        if out.tell() + len(chunk) > size:
+                            raise ValueError('Weight download exceeds pinned size')
+                        if out.write(chunk) != len(chunk):
+                            raise OSError('Short weight write')
+                        sha.update(chunk)
+                        if runtime and runtime.done():
+                            runtime.result()
+                            runtime = None
+                        now = time.monotonic()
+                        if now - last >= 10:
+                            print(f'Weights {out.tell()/size:.1%} ({out.tell()/GIB:.2f} GiB)', flush=True)
+                            last = now
+            if out.tell() == size:
+                break
+            if attempt < 3:
+                time.sleep(2**attempt)
+        if out.tell() != size:
+            raise OSError(f'Incomplete download, retained {out.tell()} bytes')
+        if sha.hexdigest() != digest:
+            partial.unlink()
+            raise ValueError(f'SHA-256 mismatch: {path}')
+        out.flush()
+        os.fsync(out.fileno())
+    partial.replace(path)
+    print(f'Weights verified in {time.monotonic()-started:.1f} s', flush=True)
+
+
+def install_runtime(root):
     p = PROFILE
-    weights = root / p['weights']
-    need = 4 * GIB if not binary(root).exists() else 0
-    if with_weights and not weights.exists():
-        partial = weights.with_suffix('.ninfer.part')
-        need += p['bytes'] - (partial.stat().st_size if partial.exists() else 0)
-    if shutil.disk_usage(root).free < need + 2 * GIB:
-        raise RuntimeError(f'Insufficient space, need {need/GIB+2:.1f} GiB free')
-    archive = root / p['archive']
-    fetch(f"https://github.com/iamwavecut/ninfer-all/releases/download/{p['release']}/{archive.name}",
-          archive, p['archive_sha256'])
     if not binary(root).exists():
+        archive = root / p['archive']
+        fetch(f"https://github.com/iamwavecut/ninfer-all/releases/download/{p['release']}/{archive.name}",
+              archive, p['archive_sha256'])
         subprocess.run(['tar', '--zstd', '-xf', str(archive), '-C', str(root)], check=True)
     verify_build(root)
-    if with_weights:
-        fetch(f"https://huggingface.co/{p['repository']}/resolve/{p['revision']}/{weights.name}",
-              weights, p['sha256'])
+
+
+def install(root, with_weights):
+    root.mkdir(exist_ok=True, parents=True)
+    with (root/'.prepare.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        p = PROFILE
+        weights = root / p['weights']
+        need = 4 * GIB if not binary(root).exists() else 0
+        if with_weights and not weights.exists():
+            partial = weights.with_suffix('.ninfer.part')
+            need += max(0, p['bytes'] - (partial.stat().st_size if partial.exists() else 0))
+        if shutil.disk_usage(root).free < need + 2 * GIB:
+            raise RuntimeError(f'Insufficient space, need {need/GIB+2:.1f} GiB free')
+        if not with_weights:
+            return install_runtime(root)
+        prepare_assets(root, weights)
+
+
+def prepare_assets(root, weights):
+    p = PROFILE
+    url = f"https://huggingface.co/{p['repository']}/resolve/{p['revision']}/{p['weights']}"
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        runtime = pool.submit(install_runtime, root)
+        fetch_weights(url, weights, p['sha256'], p['bytes'], runtime)
+        runtime.result()
 
 
 def verify_build(root):
