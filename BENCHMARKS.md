@@ -16,6 +16,12 @@ The public workload uses selected library files from the verified [CPython 3.12.
 
 The default run asks three questions, checks retrieval of three values at 5%, 50% and 95% of the context, then tests a simulated tool call. Use `--runs 2` to repeat on a fresh process or `--arms plain mtp2` to compare against speculative decoding disabled. The report counts early stops separately and computes aggregate speed on full completions. Its sustained threshold field applies only to the 128K long suite.
 
+## Reading reasoning counters
+
+The speed suite uses raw token completions to preserve the original workload. It does not test the interactive chat budget. New request receipts count tokens inside the leading Tekken v15 reasoning block in `thinking_tokens` and check for nonblank decoded text after it in `has_answer`. The report counts requests without visible text in `without_answer` when those fields are available. No generated text is saved in these receipts. An output that fills the requested length counts for throughput even if it has no answer.
+
+In the original two debugging runs the native counters recorded 4,095 reasoning tokens out of 4,096 generated tokens each. Both reached the output limit. The six-run aggregate measures decode speed and cannot establish task success.
+
 ## What 208.06 tok/s means
 
 The original experiment ran on one RTX 5090 (32 GB, 575 W), PCIe 5.0 x16, AMD EPYC 9754, 241.6 GiB container RAM limit, NVIDIA driver 620.73.04. About 44.6 GiB of host memory was pinned for weights alone. Desktop CPU and memory performance can change results substantially.

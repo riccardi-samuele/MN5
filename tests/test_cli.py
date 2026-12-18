@@ -9,6 +9,7 @@ import mn5
 
 def test_chat_client(tmp_path):
     messages = []
+    requests = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -21,6 +22,7 @@ def test_chat_client(tmp_path):
             assert self.path == '/v1/chat/completions'
             data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             assert data['stream'] and data['model'] == 'nemochonk-nano'
+            requests.append(data)
             messages.append(data['messages'])
             self.send_response(200)
             self.end_headers()
@@ -40,6 +42,11 @@ def test_chat_client(tmp_path):
             assert run(text='a\nb\n/clear\nc\n/exit\n').returncode == 0
             assert [len(m) for m in messages] == [1, 1, 3, 1]
             assert messages[2][1] == dict(role='assistant', content='hello')
+            assert 'thinking_budget' not in requests[0]
+            assert run('-p', 'one', '--thinking-budget', '256').returncode == 0
+            assert requests[-1]['thinking_budget'] == 256
+            for budget in ('0', '-1', '4096'):
+                assert run('-p', 'one', '--thinking-budget', budget).returncode == 2
         finally:
             http.shutdown()
             server.join()

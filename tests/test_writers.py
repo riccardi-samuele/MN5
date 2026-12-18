@@ -49,7 +49,9 @@ def test_reject_stale_native_build_and_isolate_profiles(tmp_path, monkeypatch):
     cmd, env = mn5.launch_config(args, 'mtp2', 12, 8080)
     assert env['MN5_WRITERS'] == str(tmp_path/'vectors') and 'MN5_VECTOR' not in env
     assert '--no-prefix-reuse' not in cmd
+    assert '--reasoning-loop' in cmd
     args.action = 'run'
+    assert '--default-thinking-budget' not in mn5.launch_config(args, 'mtp2', 12, 8080)[0]
     assert '--no-prefix-reuse' in mn5.launch_config(args, 'mtp2', 12, 8080)[0]
 
 

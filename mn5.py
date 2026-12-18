@@ -198,7 +198,18 @@ def measure(call, ids, limit, draft):
     rate = (n-1)*1000/ms if ms else 0
     if not math.isclose(rate, t['predicted_per_second'], rel_tol=1e-4):
         raise ValueError('Native rate mismatch')
-    return dict(prompt=len(ids), requested=limit, generated=n, stop=out['stop_type'],
+    # Tekken v15 reserves 34/35 for the optional leading reasoning block.
+    tokens = out['tokens']
+    thinking = 0
+    answer = tokens
+    if tokens[:1] == [34]:
+        end = tokens.index(35) if 35 in tokens else len(tokens)
+        thinking = end - 1
+        answer = tokens[end + 1:]
+    answer = [t for t in answer if t not in (1, 2)]  # BOS / EOS
+    visible = bool(answer and call('detokenize', dict(tokens=answer))['content'].strip())
+    return dict(thinking_tokens=thinking, has_answer=visible,
+                prompt=len(ids), requested=limit, generated=n, stop=out['stop_type'],
                 complete=n == limit and out['stop_type'] == 'limit', decode_ms=ms, tps=rate,
                 prompt_ms=t['prompt_ms'], elapsed_s=elapsed, proposed=proposed, accepted=accepted,
                 input_hash=hashlib.sha256(json.dumps(ids).encode()).hexdigest(),
@@ -226,9 +237,12 @@ def tool_probe(call):
 
 def summarize(rows):
     full = [r for r in rows if r['complete']]
+    counts = dict(completed=len(full), attempts=len(rows))
+    if rows and all('has_answer' in r for r in rows):
+        counts['without_answer'] = sum(not r['has_answer'] for r in rows)
     if not full:
-        return {'completed': 0, 'attempts': len(rows)}
-    return dict(completed=len(full), attempts=len(rows),
+        return counts
+    return dict(**counts,
                 aggregate=1000*sum(r['generated']-1 for r in full)/sum(r['decode_ms'] for r in full),
                 median=statistics.median(r['tps'] for r in full), worst=min(r['tps'] for r in full))
 
@@ -250,6 +264,10 @@ def launch_config(args, arm, workers, port):
     cmd = command(args.root, arm, workers, args.capacity, port)
     env = {k: v for k, v in os.environ.items() if not k.startswith('MN5_')}
     env['CUDA_VISIBLE_DEVICES'] = '0'
+    if args.action == 'serve':
+        # Leave room for the native close sequence as well as a 3K answer at 8K.
+        cmd.extend(['--default-thinking-budget', '5056', '--thinking-answer-reserve', '3072',
+                    '--reasoning-loop', 'conclude'])
     if args.native:
         cmd[0] = str(args.root / ('source-' + steering.REV) / 'build/apps/ninfer-serve')
         if not os.access(cmd[0], os.X_OK):

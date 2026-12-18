@@ -219,7 +219,9 @@ def test_serve_exact_profile_and_integrity(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['mn5', 'serve', '--root', str(tmp_path), '--port', '9000'])
     nano.main()
     exe, cmd, env = invoked[0]
-    assert cmd == nano.command(tmp_path, 'mtp2', 12, 270336, 9000)
+    assert cmd == nano.command(tmp_path, 'mtp2', 12, 270336, 9000) + [
+        '--default-thinking-budget', '5056', '--thinking-answer-reserve', '3072',
+        '--reasoning-loop', 'conclude']
     assert exe == cmd[0] and env['CUDA_VISIBLE_DEVICES'] == '0'
     weights.write_bytes(b'corrupted')
     with pytest.raises(ValueError, match='SHA-256'):
@@ -228,3 +230,22 @@ def test_serve_exact_profile_and_integrity(tmp_path, monkeypatch):
     with pytest.raises(SystemExit):
         nano.main()
     assert len(invoked) == 1
+
+
+@pytest.mark.parametrize('tokens,count,answer', [
+    ([34] + [55]*100, 100, False),
+    ([34] + [55]*99 + [35], 99, False),
+    ([34, 55, 35] + [56]*98, 1, True),
+    ([56]*101, 0, True),
+])
+def test_decode_accounting(tokens, count, answer):
+    def call(route, payload):
+        if route == 'detokenize':
+            assert 55 not in payload['tokens']
+            return {'content': 'answer' if 56 in payload['tokens'] else ''}
+        return dict(result(), tokens=tokens)
+    row = nano.measure(call, [2, 4, 6], 101, True)
+    assert row['thinking_tokens'] == count
+    assert row['has_answer'] is answer
+    assert nano.summarize([row])['without_answer'] == int(not answer)
+    assert 'without_answer' not in nano.summarize([dict(complete=False)])

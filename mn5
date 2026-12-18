@@ -13,6 +13,8 @@ def answer(args, history, text):
     messages = [*history, {'role': 'user', 'content': text}]
     payload = dict(model=PROFILE['model'], messages=messages, stream=True,
                    max_tokens=args.max_tokens, reasoning_effort=args.effort)
+    if args.thinking_budget is not None:
+        payload['thinking_budget'] = args.thinking_budget
     req = urllib.request.Request(f'http://127.0.0.1:{args.port}/v1/chat/completions',
                                  data=json.dumps(payload).encode(),
                                  headers={'Content-Type': 'application/json'})
@@ -56,11 +58,14 @@ def main():
     parser.add_argument('-p', '--prompt', help='Print one answer and exit')
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--effort', choices=['low', 'high', 'max'], default='low')
+    parser.add_argument('--thinking-budget', type=int, help='Cap reasoning tokens before the server closes the thinking block')
     parser.add_argument('-n', '--max-tokens', type=int, default=4096)
     parser.add_argument('--status', action='store_true', help='Check the endpoint without generating text')
     args = parser.parse_args()
     if not 1 <= args.port <= 65535 or not 1 <= args.max_tokens <= 8192:
         parser.error('Use port 1–65535 and --max-tokens 1–8192')
+    if args.thinking_budget is not None and not 0 < args.thinking_budget < args.max_tokens:
+        parser.error('Thinking budget must be positive and below --max-tokens')
     if args.prompt is not None and not args.prompt.strip():
         parser.error('Provide a nonempty prompt')
     models = request(args.port, 'v1/models', timeout=10)['data']

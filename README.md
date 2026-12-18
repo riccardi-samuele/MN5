@@ -57,6 +57,18 @@ Type `/clear` to start a new conversation or `/exit` to leave the chat. The clie
 
 Use `./mn5-server --root /mnt/models/mn5 --port 9000` for another disk or port. In the client, use `./mn5 --port 9000`. The output budget includes reasoning tokens. Choose `low`, `high` or `max` with `--effort`.
 
+## Thinking and answer space
+
+The terminal defaults to low effort and 4,096 total output tokens. Pi can request 8,192. Nano chooses how much to reason within that limit. The chat server closes an open reasoning block after 5,056 model reasoning tokens by default, or earlier when space is tight. At 8,192 this leaves room for the closing sequence and about 3,072 answer tokens. At 4,096 the engine reserves 1,365 tokens for the answer. Unused reasoning space is available to the answer.
+
+The native loop guard checks for repeated passages every 512 reasoning tokens and asks Nano to conclude when it detects a loop. A forced close can still produce an incorrect or incomplete answer. Very short requests may lack space for the closing sequence.
+
+```bash
+./mn5 --effort high -n 8192 --thinking-budget 2048
+```
+
+With the chat API, set `thinking_budget` to a positive integer to override the default cap for one request. The answer reserve still applies. The engine limits this reserve to the smaller of 3,072 and the greater of 64 or one third of available output capacity, rounded down. Effort controls the model's preference independently. Pi's medium maps to high and xhigh maps to max on the pinned runtime. Local and SSH clients use the same server policy.
+
 ## Remote GPU
 
 Set up an SSH alias such as `gpu` with a verified host key. Install the same dependencies and clone MN5 on the GPU host. Clone MN5 on the client too. From the client checkout, choose **one** of these commands.
