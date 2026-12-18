@@ -46,13 +46,44 @@ Use 488,876.66 divided by sustained payload Mbit/s for seconds of weights transf
 
 At 5 Gbit/s, SHA-256 must sustain 625 MB/s. Our full-file read and hash averaged 1.24 GB/s. At 10 Gbit/s the same verifier may itself limit throughput. A two-minute target including a 16-second engine start needs at least 4.70 Gbit/s of useful sustained ingress before other delays.
 
-## Recommended changes, in order
+## Installer measurements after the changes
+
+The standard launcher now downloads weights and prepares the runtime concurrently. One ordered SHA-256 worker overlaps with reading the next 1 MiB block and writing to disk. A process lock serializes preparations for a shared cache directory. On interruption the next run hashes the retained prefix before requesting the suffix. A full HTTP 200 on resume replaces the prefix. A mismatched 206 range fails before appending. The launcher checks the pinned byte count and hash, flushes the file and uses an atomic rename. We also verified a real HTTP 206 resume from byte 192,137 on a 1,036,800-byte Hugging Face artifact.
+
+### Empty-cache transfer from GitHub and Hugging Face
+
+A full run with the initial streaming implementation (5be7c28) took **537.06 seconds (8 min 57 s)** to prepare both artifacts. The 61,109,582,336-byte file passed the pinned SHA-256 check. The runtime transfer took 473 seconds inside that interval, followed by extraction, verification and the version check. Effective weight throughput across the whole preparation was 910 Mbit/s.
+
+We invoked the same concurrent preparation function used by the installer, with separate empty destinations. The disk lacked space for a second model, so the weights used a temporary RAM filesystem and the runtime used the workspace disk. The running Pi server retained its original weights. This measurement excludes provisioning and model loading. It is a single external transfer, not a controlled comparison with the earlier download. The final hash worker and cache receipt were tested separately below.
+
+### Time spent on transfer and integrity verification
+
+We served the first 4 GiB of the retained file over loopback HTTP using Python sendfile on the GPU host. Each trial used an empty target on the workspace filesystem. The old path (da98ee2) runs curl then rereads the file for SHA-256. The new path (4d259f2) verifies in flight and includes fsync. Both used the same reference digest. Trial order was old, new, new, old, old, new.
+
+| Path | Trial seconds | Median | Effective verified throughput |
+| --- | --- | ---: | ---: |
+| curl followed by SHA-256 | 6.970, 6.936, 6.945 | 6.945 s | 4.95 Gbit/s |
+| Overlapped SHA-256 | 3.363, 3.302, 3.330 | 3.330 s | 10.32 Gbit/s |
+
+The 52% reduction measures this local transfer and verification workload. It excludes external TLS, provider provisioning, runtime installation and GPU initialization. The external connection on this host is much slower.
+
+A separate 1 GiB loopback comparison isolated the hash worker. Median verified throughput rose from 7.51 Gbit/s with synchronous in-stream hashing to 9.86 Gbit/s with one hash worker. The two paths used the same Python HTTP client.
+
+The final downloader (4d259f2) also copied and verified the complete 61,109,582,336-byte file from the workspace over loopback HTTP to temporary RAM storage in **58.38 s (8.374 Gbit/s)**. This test exercises the full file and receipt logic on one machine. It excludes Internet transfer, runtime preparation and engine loading.
+
+### Repeat starts
+
+A fresh full read and SHA-256 of the retained 61.1 GB file took 49.304 s. Two checks of a matching local receipt with `./mn5-server --trust-cache` each took under 0.1 ms. The writer launcher took 70 ms up to the point of executing the server in a dry run. The server itself still has to load the model. The live GPU process was left running during these tests.
+
+The receipt contains the expected SHA-256, device, inode, size, mtime and ctime in nanoseconds. Trusting it trades detection of silent corruption and malicious local changes for speed. It is optional. Keep the default full verification on untrusted storage.
+
+## Deployment priorities
 
 1. **Reuse verified weights on a retained host.** Keep the local disk or a compatible volume when economical. Check the actual storage quote and GPU availability. With a remote server, avoid transferring weights through the laptop.
 2. **Select the host for cold starts.** Measure a real range from the target repository. Check effective CPU, RAM, PCIe, disk capacity, driver and traffic price alongside bandwidth. Cheap GPU time can be offset by slow ingress. Measure decode separately on a different CPU.
-3. **Stream SHA-256 during the download.** The current [installer](mn5.py) downloads then rereads the file. The experiment suggests up to about 49 seconds of avoidable extra work here. Keep the pinned digest and size, check curl exit status, fsync before atomic promotion, and test short writes, wrong hashes, disk exhaustion and interrupted transfers. For resume, hash the existing prefix in order and validate the returned range. Never equate file size with integrity.
-4. **Overlap runtime preparation with weights.** The stock installer is sequential. Start both transfers together after checking free space, cap competition for bandwidth and verify both artifacts before use. This hides independent delays, not the bytes sharing the same link. A prepared runtime image only helps if its own pull is cheap.
+3. **Use the standard installer for an empty cache.** Keep enough room for both weights and extracted runtime. If interrupted, rerun with the same cache directory.
+4. **Pre-stage the runtime when possible.** An existing verified binary avoids the archive download. A prepared runtime image only helps if its own pull is cheap.
 5. **Adapt concurrency only when needed.** Try two streams if one stalls. Increase only with repeatable gains. For parallel downloads use bounded ordered reassembly for hashing, validate every range, refresh expired redirects, back off on 429/5xx and fall back to a clean single stream if range requests are ignored. Avoid concatenating a second 61 GB copy.
 6. **For a fleet**, benchmark a regional cache or preloaded volume against the origin, including storage, egress, access controls and model distribution terms. A cold machine has no local chunks to deduplicate. A compressed mirror only pays if measured compression savings exceed decompression and maintenance costs.
 
-Before changing defaults, compare at least three full cold runs per method on the same host class, rotating trial order. Record provision-to-ready, transfer, verification, first successful response, actual billable traffic, retries and final SHA-256. Keep warm launches separate. The range study identifies priorities and does not change MN5's downloader.
+For future host comparisons, use at least three full cold runs per method on the same host class, rotating trial order. Record provision-to-ready, transfer, verification, first successful response, actual billable traffic, retries and final SHA-256. Keep warm launches separate.
