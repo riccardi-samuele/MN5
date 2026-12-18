@@ -13,6 +13,8 @@ import subprocess
 import tarfile
 import time
 import urllib.request
+import tempfile
+import steering
 
 HERE = Path(__file__).resolve().parent
 PROFILE = json.loads((HERE / 'nano.json').read_text())
@@ -244,16 +246,33 @@ def case_ids(suite, size, run):
     return ids[offset:] + ids[:offset]
 
 
+def launch_config(args, arm, workers, port):
+    cmd = command(args.root, arm, workers, args.capacity, port)
+    env = {k: v for k, v in os.environ.items() if not k.startswith('MN5_')}
+    env['CUDA_VISIBLE_DEVICES'] = '0'
+    if args.native:
+        cmd[0] = str(args.root / ('source-' + steering.REV) / 'build/apps/ninfer-serve')
+        if not os.access(cmd[0], os.X_OK):
+            raise RuntimeError('Build the MN5 server first with python3 native/build.py')
+        if args.vector and args.scale:
+            env.update(MN5_VECTOR=str(args.vector.resolve()), MN5_SCALE=str(args.scale))
+            cmd.append('--no-prefix-reuse')
+        if args.action == 'fit':
+            env['MN5_CAPTURE'] = str(args.snapshot)
+            cmd.append('--no-prefix-reuse')
+    return cmd, env
+
+
 def trial(args, arm, workers, run, folder, write):
     with socket.socket() as sock:
         sock.bind(('127.0.0.1', 0))
         port = sock.getsockname()[1]
-    launch = command(args.root, arm, workers, args.capacity, port)
+    launch, env = launch_config(args, arm, workers, port)
     launch += ['--request-log-jsonl', str(folder / f'{arm}-{workers}-{run}.jsonl')]
     meta = dict(arm=arm, workers=workers, run=run, capacity=args.capacity)
     with (folder / f'{arm}-{workers}-{run}.log').open('x') as log:
         proc = subprocess.Popen(launch, stdout=log, stderr=subprocess.STDOUT,
-                                env={**os.environ, 'CUDA_VISIBLE_DEVICES': '0'})
+                                env=env)
         try:
             deadline = time.monotonic() + 300
             while proc.poll() is None and time.monotonic() < deadline:
@@ -269,6 +288,9 @@ def trial(args, arm, workers, run, folder, write):
                 raise RuntimeError(f'NInfer startup failed, inspect {log.name}')
             def call(route, payload):
                 return request(port, route, payload)
+            if args.action == 'fit':
+                steering.fit(call, args.snapshot, args.pairs, args.output, args.first, args.last, PROFILE['model'])
+                return
             corpus = []
             minimum = max(size for size, _ in SUITES[args.suite])
             for start in range(0, len(args.text), 128000):
@@ -316,7 +338,7 @@ def hardware():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'runtime', 'prepare', 'corpus', 'serve', 'run'])
+    parser.add_argument('action', choices=['plan', 'runtime', 'prepare', 'corpus', 'serve', 'fit', 'run'])
     parser.add_argument('--port', type=int, default=8080, help='Local server port')
     parser.add_argument('--corpus', type=Path, help='UTF-8 benchmark text instead of corpus.txt')
     parser.add_argument('--root', type=Path, default=Path.home()/'.cache/mn5')
@@ -327,7 +349,24 @@ def main():
     parser.add_argument('--arms', nargs='+', choices=PROFILE['arms'], help='Default: mtp2 for 256k, plain and mtp2 otherwise')
     parser.add_argument('--workers', type=int, nargs='+', choices=[8, 12, 16], default=[12])
     parser.add_argument('--runs', type=int, choices=range(1, 7), default=1)
+    parser.add_argument('--native', action='store_true', help='Use the patched server even without steering')
+    parser.add_argument('--vector', type=Path)
+    parser.add_argument('--scale', type=float, help='Projection strength in [-1,1], zero disables')
+    parser.add_argument('--pairs', type=Path, default=HERE / 'pairs.json')
+    parser.add_argument('--first', type=int, default=0)
+    parser.add_argument('--last', type=int, default=31)
     args = parser.parse_args()
+    if args.vector or args.scale is not None:
+        if args.action not in ('serve', 'run') or not args.vector or args.scale is None or not -1 <= args.scale <= 1:
+            parser.error('Use --vector FILE and --scale between -1 and 1 with serve or run')
+        steering.validate(args.vector)
+        args.native = True
+    if args.action == 'fit':
+        if not args.output or args.output.exists() or Path(str(args.output)+'.json').exists():
+            parser.error('fit requires a new --output FILE')
+        if not 0 <= args.first <= args.last < steering.SITES:
+            parser.error('Expected 0 <= first <= last <= 31')
+        args.native = True
     args.root = args.root.resolve()
     if args.action in ('runtime', 'prepare'):
         install(args.root, args.action == 'prepare')
@@ -335,15 +374,30 @@ def main():
     if args.action == 'corpus':
         prepare_corpus(args.root)
         return
+    if args.action == 'fit':
+        args.capacity = 8192
+        check(args.root / PROFILE['weights'], PROFILE['sha256'])
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            args.snapshot = folder / 'snapshot'
+            try:
+                trial(args, 'plain', 12, 0, folder, print)
+            except Exception:
+                for log in folder.glob('*.log'):
+                    print(log.read_text(errors='replace')[-2000:])
+                raise
+        return
     if args.action == 'serve':
         if not 1 <= args.port <= 65535:
             parser.error('Invalid TCP port')
         if args.arms or args.capacity or args.workers != [12] or args.suite != '256k':
             parser.error('serve uses the fixed 256K profile')
-        verify_build(args.root)
+        if not args.native:
+            verify_build(args.root)
         check(args.root / PROFILE['weights'], PROFILE['sha256'])
-        cmd = command(args.root, 'mtp2', 12, 270336, args.port)
-        os.execve(cmd[0], cmd, {**os.environ, 'CUDA_VISIBLE_DEVICES': '0'})
+        args.capacity = 270336
+        cmd, env = launch_config(args, 'mtp2', 12, args.port)
+        os.execve(cmd[0], cmd, env)
         return
     if args.retrieval_only and args.suite not in WIDE:
         parser.error('Retrieval requires an extended context suite')
@@ -371,7 +425,8 @@ def main():
     if not path.is_file():
         parser.error('Run the corpus command first or pass --corpus FILE')
     args.text = path.read_bytes().decode('utf-8')
-    verify_build(args.root)
+    if not args.native:
+        verify_build(args.root)
     check(args.root / PROFILE['weights'], PROFILE['sha256'])
     args.output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (args.output / 'results.jsonl').open('x') as out:
@@ -380,7 +435,8 @@ def main():
             os.fsync(out.fileno())
             print(row, flush=True)
         write(dict(kind='plan', hardware=hardware(), profile=PROFILE, suite=args.suite, schedule=schedule,
-                   retrieval_only=args.retrieval_only,
+                   retrieval_only=args.retrieval_only, native=args.native, scale=args.scale,
+                   vector_sha256=hashlib.sha256(args.vector.read_bytes()).hexdigest() if args.vector else None,
                    corpus=hashlib.sha256(args.text.encode()).hexdigest()))
         for arm, workers, run in schedule:
             trial(args, arm, workers, run, args.output, write)

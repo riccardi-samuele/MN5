@@ -13,6 +13,8 @@ def command(args):
         raise ValueError('Invalid port')
     options = ['ssh', '-o', 'ExitOnForwardFailure=yes', '-o', 'ServerAliveInterval=20',
                '-o', 'ServerAliveCountMax=3', '-L', f'127.0.0.1:{port}:127.0.0.1:{args.remote_port}']
+    if getattr(args, 'ssh_config', None):
+        options += ['-F', args.ssh_config]
     if args.ssh_port:
         options += ['-p', str(args.ssh_port)]
     if not args.start:
@@ -27,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--remote-port', type=int, default=8080)
+    parser.add_argument('--ssh-config', help='OpenSSH config file for this connection')
     parser.add_argument('--ssh-port', type=int)
     parser.add_argument('--start', metavar='REMOTE_DIR', help='Launch the server in this checkout')
     parser.add_argument('host')

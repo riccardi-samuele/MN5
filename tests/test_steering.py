@@ -1,0 +1,60 @@
+from argparse import Namespace
+from array import array
+import math
+import pytest
+import mn5
+import steering
+
+
+def test_three_branch_difference_and_mask(monkeypatch, tmp_path):
+    monkeypatch.setattr(steering, 'WIDTH', 2)
+    monkeypatch.setattr(steering, 'SITES', 2)
+    total = [0.] * 4
+    steering.contrast(total, [3,0,0,4,0,0,3,6,6,9,0,3], [0]*12)
+    assert total == [1, 4/3, 3, 6]
+    data = steering.normalize(total, 0, 0)
+    assert data.tolist() == pytest.approx([0.6, 0.8, 0, 0])
+    path = tmp_path / 'test'
+    path.write_bytes(data.tobytes())
+    assert steering.validate(path) == [0]
+    for values in ([0]*4, [0], [1, 1, 0, 0], [math.inf, 0, 0, 0]):
+        path.write_bytes(array('f', values).tobytes())
+        with pytest.raises(ValueError):
+            steering.validate(path)
+
+
+def test_native_isolation(tmp_path, monkeypatch):
+    monkeypatch.setenv('MN5_CAPTURE', '/stale')
+    args = Namespace(root=tmp_path, action='serve', capacity=270336, vector=tmp_path/'v',
+                     scale=0, native=True)
+    with pytest.raises(RuntimeError):
+        mn5.launch_config(args, 'mtp2', 12, 8080)
+    exe = tmp_path / ('source-' + steering.REV) / 'build/apps/ninfer-serve'
+    exe.parent.mkdir(parents=True)
+    exe.touch(mode=0o700)
+    cmd, env = mn5.launch_config(args, 'mtp2', 12, 8080)
+    assert cmd[0] == str(exe) and not any(k.startswith('MN5_') for k in env)
+    args.scale = .5
+    cmd, env = mn5.launch_config(args, 'mtp2', 12, 8080)
+    assert env['MN5_SCALE'] == '0.5' and env['MN5_VECTOR'] == str(args.vector)
+    assert '--no-prefix-reuse' in cmd and 'MN5_CAPTURE' not in env
+
+
+def test_fit_rejects_stale_snapshot(tmp_path, monkeypatch):
+    monkeypatch.setattr(steering, 'WIDTH', 2)
+    monkeypatch.setattr(steering, 'SITES', 1)
+    pairs = tmp_path / 'pairs.json'
+    pairs.write_text('[["refuse","answer"]]')
+    snap = tmp_path / 'snap'
+    out = tmp_path / 'out'
+    def call(route, data):
+        if route == 'apply-template':
+            return dict(prompt=data['messages'][0]['content'])
+        if route == 'tokenize':
+            return dict(tokens=[int(data['content']=='refuse')])
+        if data['prompt'][0]:
+            snap.write_bytes(array('f', [1, 0]*3).tobytes())
+        return dict(tokens_cached=0, tokens_evaluated=1, truncated=False)
+    with pytest.raises(FileNotFoundError):
+        steering.fit(call, snap, pairs, out, 0, 0, 'model')
+    assert not out.exists()
