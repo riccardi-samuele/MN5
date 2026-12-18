@@ -18,6 +18,8 @@ cd MN5
 ./mn5-server
 ```
 
+See the [startup and download study](COLD_START.md) for measured transfer times and host selection.
+
 The first launch downloads the runtime and **61.1 GB of weights** to `~/.cache/mn5`. Review the [original model terms](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) and [WaveCut conversion](https://huggingface.co/WaveCut/NemoChonk-Nano-95B-A7B-Preview-MXFP4-NInfer-all) before downloading. The launcher checks SHA-256 digests and starts the server. No compilation or Python packages are needed for the default profile.
 
 Leave the server running. When it prints `listening on`, open another terminal in the same checkout.
