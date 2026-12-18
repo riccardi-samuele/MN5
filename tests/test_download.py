@@ -137,3 +137,62 @@ def test_runtime_only_avoids_refetch(tmp_path, monkeypatch):
     monkeypatch.setattr(mn5, 'verify_build', verified.append)
     mn5.install_runtime(tmp_path)
     assert verified == [tmp_path]
+
+
+def test_trust_cache_opt_in_and_invalidation(tmp_path, monkeypatch):
+    weights = tmp_path / 'model'
+    weights.write_bytes(DATA)
+    calls = []
+    check = mn5.check
+
+    def counted(path, digest):
+        calls.append(digest)
+        check(path, digest)
+
+    monkeypatch.setattr(mn5, 'check', counted)
+    mn5.verify_weights(weights, SHA, trust_cache=True)
+    mn5.verify_weights(weights, SHA, trust_cache=True)
+    assert calls == [SHA]
+    mn5.verify_weights(weights, SHA)
+    assert calls == [SHA, SHA]
+    with pytest.raises(ValueError):
+        mn5.verify_weights(weights, '0'*64, trust_cache=True)
+    other = tmp_path / 'replacement'
+    other.write_bytes(b'!' * len(DATA))
+    other.replace(weights)
+    with pytest.raises(ValueError):
+        mn5.verify_weights(weights, SHA, trust_cache=True)
+
+
+def test_verified_download_seeds_cache(origin, monkeypatch):
+    url, weights, _ = origin
+    mn5.fetch_weights(url, weights, SHA, len(DATA))
+    monkeypatch.setattr(mn5, 'check', lambda *_: pytest.fail('unnecessary second hash'))
+    mn5.verify_weights(weights, SHA, trust_cache=True)
+
+
+def test_changed_during_verification_is_not_cached(tmp_path, monkeypatch):
+    weights = tmp_path / 'model'
+    weights.write_bytes(DATA)
+    monkeypatch.setattr(mn5, 'check', lambda *_: weights.write_bytes(b'changed'))
+    with pytest.raises(ValueError, match='changed during'):
+        mn5.verify_weights(weights, SHA, trust_cache=True)
+    assert not (tmp_path/'model.verified').exists()
+
+
+def test_server_cache_flag(monkeypatch, tmp_path):
+    from argparse import Namespace
+    args = Namespace(root=tmp_path, action='serve', port=9000, native=False, trust_cache=True)
+    exe = mn5.binary(tmp_path)
+    exe.parent.mkdir()
+    exe.touch()
+    weights = tmp_path / mn5.PROFILE['weights']
+    weights.write_bytes(DATA)
+    monkeypatch.setitem(mn5.PROFILE, 'sha256', SHA)
+    mn5.verify_weights(weights, SHA)
+    calls = []
+    monkeypatch.setattr(mn5, 'check', lambda *_: pytest.fail('redundant hash'))
+    monkeypatch.setattr(mn5, 'verify_build', lambda root: calls.append('runtime'))
+    monkeypatch.setattr(mn5.os, 'execve', lambda *_: calls.append('exec'))
+    mn5.serve(args, prepare=True)
+    assert calls == ['runtime', 'exec']

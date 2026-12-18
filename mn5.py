@@ -64,6 +64,42 @@ def binary(root):
     return root / PROFILE['archive'].removesuffix('.tar.zst.001') / 'ninfer-serve'
 
 
+def weight_stamp(path, digest):
+    stat = path.stat()
+    return f'{digest} {stat.st_dev} {stat.st_ino} {stat.st_size} {stat.st_mtime_ns} {stat.st_ctime_ns}\n'
+
+
+def save_weight_stamp(path, stamp):
+    # A read-only cache must still be usable with full verification.
+    receipt = path.with_suffix(path.suffix + '.verified')
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as out:
+            temp = Path(out.name)
+            out.write(stamp)
+        temp.replace(receipt)
+    except OSError:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
+def verify_weights(path, digest, *, trust_cache=False):
+    stamp = weight_stamp(path, digest)
+    if trust_cache:
+        receipt = path.with_suffix(path.suffix + '.verified')
+        try:
+            if receipt.read_bytes() == stamp.encode():
+                print('Using previous verification of unchanged local weights', flush=True)
+                return
+        except OSError:
+            pass
+    print('Checking model SHA-256…', flush=True)
+    check(path, digest)
+    if weight_stamp(path, digest) != stamp:
+        raise ValueError('Weights changed during verification')
+    save_weight_stamp(path, stamp)
+
+
 def weight_response(url, offset, size):
     headers = {'Range': f'bytes={offset}-'} if offset else {}
     response = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45)
@@ -151,7 +187,7 @@ def stream_weights(url, out, size, runtime, hasher):
 def fetch_weights(url, path, digest, size, runtime=None):
     """Publish only a complete pinned file. Keep a contiguous prefix across retries."""
     if path.exists():
-        check(path, digest)
+        verify_weights(path, digest)
         return
     partial = path.with_suffix(path.suffix + '.part')
     if partial.is_symlink():
@@ -166,6 +202,7 @@ def fetch_weights(url, path, digest, size, runtime=None):
         out.flush()
         os.fsync(out.fileno())
     partial.replace(path)
+    save_weight_stamp(path, weight_stamp(path, digest))
     print(f'Weights verified in {time.monotonic()-started:.1f} s', flush=True)
 
 
@@ -506,8 +543,7 @@ def serve(args, *, prepare=False):
     else:
         if not args.native:
             verify_build(args.root)
-        print('Checking model SHA-256…', flush=True)
-        check(weights, PROFILE['sha256'])
+        verify_weights(weights, PROFILE['sha256'], trust_cache=getattr(args, 'trust_cache', False))
     print(f'Starting MN5 on http://127.0.0.1:{args.port}/v1', flush=True)
     os.execve(cmd[0], cmd, env)
 

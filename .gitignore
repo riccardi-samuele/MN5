@@ -9,3 +9,6 @@ __pycache__/
 runs/
 corpus.txt
 *.tar.*
+
+*.ninfer.verified
+.prepare.lock

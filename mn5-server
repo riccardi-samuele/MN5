@@ -10,6 +10,8 @@ import steering
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--root', type=Path, default=Path.home()/'.cache/mn5', help='Model cache directory')
 parser.add_argument('--port', type=int, default=8080, help='Loopback port (default 8080)')
+parser.add_argument('--trust-cache', action='store_true',
+                    help='Skip rehashing unchanged verified weights on a trusted local disk')
 parser.add_argument('--writers', action='store_true', help='Use the pinned rank-3 OpenUncensored projection (native build)')
 parser.add_argument('--vector', type=Path, help='Steering vector for the native build')
 parser.add_argument('--scale', type=float, help='Projection strength between -1 and 1')

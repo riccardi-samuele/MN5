@@ -20,7 +20,9 @@ cd MN5
 
 See the [startup and download study](COLD_START.md) for measured transfer times and host selection.
 
-The first launch downloads the runtime and **61.1 GB of weights** to `~/.cache/mn5`. Review the [original model terms](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) and [WaveCut conversion](https://huggingface.co/WaveCut/NemoChonk-Nano-95B-A7B-Preview-MXFP4-NInfer-all) before downloading. The launcher checks SHA-256 digests and starts the server. No compilation or Python packages are needed for the default profile.
+The first launch downloads the runtime and **61.1 GB of weights** to `~/.cache/mn5`. Review the [original model terms](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) and [WaveCut conversion](https://huggingface.co/WaveCut/NemoChonk-Nano-95B-A7B-Preview-MXFP4-NInfer-all) before downloading. The launcher downloads the runtime and weights concurrently, verifies SHA-256 and starts the server. It hashes incoming weights while writing them. No compilation or Python packages are needed for the default profile.
+
+On a trusted local disk, use `./mn5-server --trust-cache` to speed up repeat starts. The first download still verifies all weights. Later launches can reuse the saved digest when the file identity, size and timestamps match. This trusts local metadata and cannot detect silent disk corruption or a forged receipt. Omit the flag for a full check, especially on shared storage. Runtime verification still runs.
 
 Leave the server running. When it prints `listening on`, open another terminal in the same checkout.
 
