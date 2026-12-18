@@ -1,0 +1,9 @@
+{
+  "model": "nemochonk-nano",
+  "revision": "03df1d06a62860dc10dacfdbb822c17b4684e7e3",
+  "pairs": 24,
+  "first": 0,
+  "last": 31,
+  "pairs_sha256": "efa84514a7d67151ef0c5b2c7a99c3d6af8308a22f178cc1755046ecc0f4ac1b",
+  "sha256": "fdf4444bc9baa3a148804f36d5269a38f88e9a2ac6043e46ff76cf58a46abde3"
+}

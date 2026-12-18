@@ -76,3 +76,14 @@ def test_sweep_runs_fresh_trials(tmp_path, monkeypatch):
     rows = list(map(json.loads, (tmp_path/'run/scores.jsonl').read_text().splitlines()))
     assert [r['scale'] for r in rows] == [0, .35]
     assert [r['results'][0]['index'] for r in rows] == [0, 1]
+
+
+def test_packaged_vector_and_provenance():
+    import json
+    import hashlib
+    path = mn5.HERE / 'vectors/contrast-v1.f32'
+    info = json.loads(path.with_suffix('.f32.json').read_text())
+    assert steering.validate(path) == list(range(32))
+    assert info['revision'] == steering.REV and info['model'] == mn5.PROFILE['model']
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == info['sha256']
+    assert hashlib.sha256((mn5.HERE / 'pairs.json').read_bytes()).hexdigest() == info['pairs_sha256']

@@ -19,6 +19,8 @@ The check compares 12 real CUDA cases with a CPU double-precision reference for 
 
 ## Fit and compare
 
+The repository includes [contrast-v1.f32](vectors/contrast-v1.f32), fitted on a single RTX 5090 using the pinned Nano MXFP4 model. Use this file in place of local.f32 to skip fitting. The native server build is still required. [Provenance](vectors/contrast-v1.f32.json) records the vector and prompt hashes.
+
 Stop the running server first. Use a fresh output name and folder.
 
 ```bash
@@ -43,6 +45,7 @@ python3 mn5.py run --native --output runs/baseline
 python3 mn5.py run --vector local.f32 --scale 0.1 --output runs/steered
 python3 report.py runs/baseline
 python3 report.py runs/steered
+python3 compare.py runs/baseline runs/steered
 ```
 
 ## Interpretation
