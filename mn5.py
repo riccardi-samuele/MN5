@@ -254,6 +254,12 @@ def launch_config(args, arm, workers, port):
         cmd[0] = str(args.root / ('source-' + steering.REV) / 'build/apps/ninfer-serve')
         if not os.access(cmd[0], os.X_OK):
             raise RuntimeError('Build the MN5 server first with python3 native/build.py')
+        if getattr(args, 'writers', False):
+            import writers
+            writers.verify_binary(Path(cmd[0]))
+            env['MN5_WRITERS'] = str(writers.prepare(args.root))
+            if args.action != 'serve':
+                cmd.append('--no-prefix-reuse')
         if args.vector and args.scale:
             env.update(MN5_VECTOR=str(args.vector.resolve()), MN5_SCALE=str(args.scale))
             # Interactive sessions share only the current process's fixed profile.
@@ -378,12 +384,17 @@ def main():
     parser.add_argument('--workers', type=int, nargs='+', choices=[8, 12, 16], default=[12])
     parser.add_argument('--runs', type=int, choices=range(1, 7), default=1)
     parser.add_argument('--native', action='store_true', help='Use the patched server even without steering')
+    parser.add_argument('--writers', action='store_true', help='Enable the pinned rank-3 writer projection')
     parser.add_argument('--vector', type=Path)
     parser.add_argument('--scale', type=float, help='Projection strength in [-1,1], zero disables')
     parser.add_argument('--pairs', type=Path, default=HERE / 'pairs.json')
     parser.add_argument('--first', type=int, default=0)
     parser.add_argument('--last', type=int, default=31)
     args = parser.parse_args()
+    if args.writers:
+        if args.action not in ('serve', 'run') or args.vector or args.scale is not None:
+            parser.error('--writers requires serve or run and excludes --vector and --scale')
+        args.native = True
     if args.vector or args.scale is not None:
         if args.action not in ('serve', 'run') or not args.vector or args.scale is None or not -1 <= args.scale <= 1:
             parser.error('Use --vector FILE and --scale between -1 and 1 with serve or run')
@@ -458,7 +469,7 @@ def main():
             os.fsync(out.fileno())
             print(row, flush=True)
         write(dict(kind='plan', hardware=hardware(), profile=PROFILE, suite=args.suite, schedule=schedule,
-                   retrieval_only=args.retrieval_only, native=args.native, scale=args.scale,
+                   retrieval_only=args.retrieval_only, native=args.native, scale=args.scale, writers=args.writers,
                    vector_sha256=hashlib.sha256(args.vector.read_bytes()).hexdigest() if args.vector else None,
                    corpus=hashlib.sha256(args.text.encode()).hexdigest()))
         for arm, workers, run in schedule:

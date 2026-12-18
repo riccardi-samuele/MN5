@@ -7,13 +7,14 @@
 
 namespace ninfer::models::mistral5 {
 namespace kernels {
+void mn5_write(float*, const Connection&, const B*, const B*, int, cudaStream_t, const float*, float);
 void mn5_apply(float*, const float*, float, int, cudaStream_t);
 }
 
 class Mn5Steering {
     static constexpr int sites = 32;
     static constexpr int stride = 3 * hidden;
-    DeviceBuffer directions, snapshots;
+    DeviceBuffer directions, snapshots, writers;
     const char* dump = std::getenv("MN5_CAPTURE");
     float scale = 0;
     bool enabled[sites]{};
@@ -23,6 +24,30 @@ public:
         const auto* path = std::getenv("MN5_VECTOR");
         if (dump && path) { throw std::invalid_argument("MN5 capture requires unmodified activations"); }
         if (dump) { snapshots = DeviceBuffer(sites * stride * sizeof(float)); }
+        if (const auto* file = std::getenv("MN5_WRITERS")) {
+            if (dump || path) { throw std::invalid_argument("Conflicting MN5 profiles"); }
+            std::vector<float> data(28 * 3 * hidden);
+            std::ifstream input(file, std::ios::binary);
+            const auto bytes = data.size() * sizeof(float);
+            if (!input.read(reinterpret_cast<char*>(data.data()), bytes) || input.peek() != EOF) {
+                throw std::runtime_error("Wrong MN5 writer basis size");
+            }
+            for (int j = 0; j < 28; ++j) {
+                for (int k = 0; k < 3; ++k) {
+                    for (int m = 0; m <= k; ++m) {
+                        double dot = 0;
+                        for (int i = 0; i < hidden; ++i)
+                            dot += double(data[(3*j+k)*hidden+i]) * data[(3*j+m)*hidden+i];
+                        if (!std::isfinite(dot) || std::abs(dot - (m == k ? 1. : 0.)) > 1e-4)
+                            throw std::runtime_error("Invalid MN5 writer basis");
+                    }
+                }
+            }
+            writers = DeviceBuffer(bytes);
+            writers.copy_from_host(data.data(), bytes);
+            std::fprintf(stderr, "MN5 writer projection active: blocks 8-35, rank 3, strength 1.15\n");
+            return;
+        }
         if (!path) { return; }
         const auto* strength = std::getenv("MN5_SCALE");
         scale = strength ? std::stof(strength) : 0;
@@ -50,6 +75,16 @@ public:
         }
         directions = DeviceBuffer(bytes);
         directions.copy_from_host(data.data(), bytes);
+    }
+
+    void write(int block, float* r, const Connection& c, const kernels::B* y,
+               const kernels::B* extra, int n, cudaStream_t stream) {
+        if (writers.p && block >= 8 && block <= 35) {
+            kernels::mn5_write(r, c, y, extra, n, stream,
+                static_cast<const float*>(writers.p) + (block-8)*3*hidden, 1.15f);
+        } else {
+            kernels::write(r, c, y, extra, n, stream);
+        }
     }
 
     void after(int site, float* residual, int n, cudaStream_t stream) {

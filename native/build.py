@@ -10,21 +10,25 @@ HERE = Path(__file__).resolve().parent
 
 def patch(root):
     folder = root / 'src/models/mistral5'
-    for name in ('project.cuh', 'steering.h'):
+    for name in ('project.cuh', 'steering.h', 'writers.cuh', 'writer_launch.cuh'):
         shutil.copyfile(HERE / name, folder / ('mn5_' + name))
     for file in ('executor.cpp', 'kernels.cu'):
         rel = 'src/models/mistral5/' + file
         src = subprocess.check_output(['git', 'show', REV + ':' + rel], cwd=root, text=True)
         if file == 'kernels.cu':
-            src += '\n#include "mn5_project.cuh"\n'
+            src += '\n#include "mn5_project.cuh"\n#include "mn5_writers.cuh"\n#include "mn5_writer_launch.cuh"\n'
         else:
             edits = [
                 ('#include <utility>', '#include <utility>\n#include "mn5_steering.h"'),
                 ('struct Executor::Impl {', 'struct Executor::Impl {\n    Mn5Steering mn5;'),
                 ('        const auto layer = [&](const Layer& l, float* residual,',
-                 '        int site = 0;\n        const auto layer = [&](const Layer& l, float* residual,'),
+                 '        int site = 0, block = -1;\n        const auto layer = [&](const Layer& l, float* residual,'),
+                ('kernels::write(residual, l.mixer, y, nullptr, n, stream);',
+                 'mn5.write(block, residual, l.mixer, y, nullptr, n, stream);'),
+                ('for (const Layer& l : model.layers) {\n            decoded.clear();',
+                 "for (const Layer& l : model.layers) {\n            if (l.kind != '-') { ++block; }\n            decoded.clear();"),
                 ('kernels::write(residual, l.ffn, y, l.bank >= 0 ? routed : nullptr, n, stream);',
-                 'kernels::write(residual, l.ffn, y, l.bank >= 0 ? routed : nullptr, n, stream);\n'
+                 'mn5.write(block, residual, l.ffn, y, l.bank >= 0 ? routed : nullptr, n, stream);\n'
                  '            mn5.after(site, residual, n, stream);'),
                 ('limit - n + row + m);\n            }\n        }\n        keeps_decoded',
                  "limit - n + row + m);\n            }\n            if (l.kind == '-' || l.bank >= 0) { ++site; }\n        }\n        keeps_decoded"),

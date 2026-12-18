@@ -10,6 +10,7 @@ import steering
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--root', type=Path, default=Path.home()/'.cache/mn5', help='Model cache directory')
 parser.add_argument('--port', type=int, default=8080, help='Loopback port (default 8080)')
+parser.add_argument('--writers', action='store_true', help='Use the pinned rank-3 OpenUncensored projection (native build)')
 parser.add_argument('--vector', type=Path, help='Steering vector for the native build')
 parser.add_argument('--scale', type=float, help='Projection strength between -1 and 1')
 args = parser.parse_args()
@@ -18,9 +19,11 @@ if sys.version_info < (3, 11):
 if not 1 <= args.port <= 65535:
     parser.error('Invalid TCP port')
 args.action = 'serve'
-args.native = args.vector is not None
+if args.writers and (args.vector or args.scale is not None):
+    parser.error('Choose either --writers or --vector with --scale')
+args.native = args.writers or args.vector is not None
 try:
-    if args.native or args.scale is not None:
+    if args.vector or args.scale is not None:
         if not args.vector or args.scale is None or not -1 <= args.scale <= 1:
             parser.error('Specify --vector FILE together with --scale in [-1,1]')
         steering.validate(args.vector)
