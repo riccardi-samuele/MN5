@@ -344,6 +344,26 @@ def hardware():
     return info
 
 
+def serve(args, *, prepare=False):
+    args.capacity = 270336
+    args.root = args.root.resolve()
+    cmd, env = launch_config(args, 'mtp2', 12, args.port)
+    weights = args.root / PROFILE['weights']
+    if prepare and (not weights.exists() or not Path(cmd[0]).exists()):
+        if not shutil.which('nvidia-smi') or 'GPU 0:' not in subprocess.run(
+                ['nvidia-smi', '-L'], capture_output=True, text=True).stdout:
+            raise RuntimeError('No NVIDIA GPU detected. Run ./mn5-server on the GPU host.')
+        print('Preparing MN5 in', args.root, flush=True)
+        install(args.root, True)
+    else:
+        if not args.native:
+            verify_build(args.root)
+        print('Checking model SHA-256…', flush=True)
+        check(weights, PROFILE['sha256'])
+    print(f'Starting MN5 on http://127.0.0.1:{args.port}/v1', flush=True)
+    os.execve(cmd[0], cmd, env)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['plan', 'runtime', 'prepare', 'corpus', 'serve', 'fit', 'run'])
@@ -400,12 +420,7 @@ def main():
             parser.error('Invalid TCP port')
         if args.arms or args.capacity or args.workers != [12] or args.suite != '256k':
             parser.error('serve uses the fixed 256K profile')
-        if not args.native:
-            verify_build(args.root)
-        check(args.root / PROFILE['weights'], PROFILE['sha256'])
-        args.capacity = 270336
-        cmd, env = launch_config(args, 'mtp2', 12, args.port)
-        os.execve(cmd[0], cmd, env)
+        serve(args)
         return
     if args.retrieval_only and args.suite not in WIDE:
         parser.error('Retrieval requires an extended context suite')

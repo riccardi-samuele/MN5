@@ -21,7 +21,7 @@ def command(args):
         if args.server_args:
             raise ValueError('Server arguments need --start')
         return options + ['-N', target]
-    cmd = ['python3', 'mn5.py', 'serve', '--port', str(args.remote_port), *args.server_args]
+    cmd = ['python3', 'mn5-server', '--port', str(args.remote_port), *args.server_args]
     return options + ['-tt', target, 'cd -- ' + shlex.quote(args.start) + ' && exec ' + shlex.join(cmd)]
 
 

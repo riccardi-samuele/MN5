@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""Start the loopback API and fetch missing files on first use (61.1 GB of weights)."""
+import argparse
+from pathlib import Path
+import subprocess
+import sys
+import mn5
+import steering
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--root', type=Path, default=Path.home()/'.cache/mn5', help='Model cache directory')
+parser.add_argument('--port', type=int, default=8080, help='Loopback port (default 8080)')
+parser.add_argument('--vector', type=Path, help='Steering vector for the native build')
+parser.add_argument('--scale', type=float, help='Projection strength between -1 and 1')
+args = parser.parse_args()
+if sys.version_info < (3, 11):
+    parser.error('MN5 needs Python 3.11 or later')
+if not 1 <= args.port <= 65535:
+    parser.error('Invalid TCP port')
+args.action = 'serve'
+args.native = args.vector is not None
+try:
+    if args.native or args.scale is not None:
+        if not args.vector or args.scale is None or not -1 <= args.scale <= 1:
+            parser.error('Specify --vector FILE together with --scale in [-1,1]')
+        steering.validate(args.vector)
+    mn5.serve(args, prepare=True)
+except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
+    sys.exit(f'MN5 — {error}')

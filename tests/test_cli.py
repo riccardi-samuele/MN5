@@ -1,0 +1,65 @@
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import subprocess
+import threading
+from argparse import Namespace
+
+import mn5
+
+
+def test_chat_client(tmp_path):
+    messages = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == '/v1/models'
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"data":[{"id":"nemochonk-nano","max_model_len":270336}]}')
+
+        def do_POST(self):
+            assert self.path == '/v1/chat/completions'
+            data = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            assert data['stream'] and data['model'] == 'nemochonk-nano'
+            messages.append(data['messages'])
+            self.send_response(200)
+            self.end_headers()
+            for delta in [dict(reasoning_content='private'), dict(content='hel'), dict(content='lo')]:
+                self.wfile.write(b'data: ' + json.dumps(dict(choices=[dict(delta=delta)])).encode() + b'\n\n')
+            self.wfile.write(b'data: {"choices":[{"finish_reason":"stop","delta":{}}]}\n\ndata: [DONE]\n\n')
+
+    with HTTPServer(('127.0.0.1', 0), Handler) as http:
+        server = threading.Thread(target=http.serve_forever, daemon=True)
+        server.start()
+        def run(*options, text=''):
+            return subprocess.run([mn5.HERE/'mn5', '--port', str(http.server_port), *options],
+                                  cwd=tmp_path, input=text, capture_output=True, text=True, timeout=5)
+        try:
+            assert '270,336' in run('--status').stdout
+            assert run('-p', 'one').stdout == 'hello\n'
+            assert run(text='a\nb\n/clear\nc\n/exit\n').returncode == 0
+            assert [len(m) for m in messages] == [1, 1, 3, 1]
+            assert messages[2][1] == dict(role='assistant', content='hello')
+        finally:
+            http.shutdown()
+            server.join()
+
+
+def test_server_prepares_once(monkeypatch, tmp_path):
+    calls = []
+    args = Namespace(root=tmp_path, action='serve', port=9000, native=False)
+    def install(root, with_weights):
+        calls.append(with_weights)
+        exe = mn5.binary(root)
+        exe.parent.mkdir()
+        exe.touch()
+        (root/mn5.PROFILE['weights']).touch()
+    monkeypatch.setattr(mn5.shutil, 'which', lambda _: 'nvidia-smi')
+    monkeypatch.setattr(mn5.subprocess, 'run', lambda *a, **k: Namespace(stdout='GPU 0: RTX 5090'))
+    monkeypatch.setattr(mn5, 'install', install)
+    monkeypatch.setattr(mn5, 'verify_build', lambda root: calls.append('runtime'))
+    monkeypatch.setattr(mn5, 'check', lambda *_: calls.append('weights'))
+    monkeypatch.setattr(mn5.os, 'execve', lambda exe, cmd, env: calls.append(cmd[cmd.index('--port')+1]))
+    for _ in range(2):
+        mn5.serve(args, prepare=True)
+    assert calls == [True, '9000', 'runtime', 'weights', '9000']

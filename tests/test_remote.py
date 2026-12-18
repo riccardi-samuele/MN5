@@ -11,7 +11,7 @@ def test_tunnel_and_remote_launch():
     args.start = '/workspace/path with spaces'
     args.server_args = ['--root', 'x; echo oops']
     assert shlex.split(remote.command(args)[-1]) == [
-        'cd', '--', args.start, '&&', 'exec', 'python3', 'mn5.py', 'serve',
+        'cd', '--', args.start, '&&', 'exec', 'python3', 'mn5-server',
         '--port', '9000', '--root', 'x; echo oops']
     args.host = '-V'
     with pytest.raises(ValueError):

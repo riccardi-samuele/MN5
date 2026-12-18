@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Chat with a local or SSH-forwarded MN5 server."""
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from mn5 import HERE, PROFILE, request
+
+
+def answer(args, history, text):
+    messages = [*history, {'role': 'user', 'content': text}]
+    payload = dict(model=PROFILE['model'], messages=messages, stream=True,
+                   max_tokens=args.max_tokens, reasoning_effort=args.effort)
+    req = urllib.request.Request(f'http://127.0.0.1:{args.port}/v1/chat/completions',
+                                 data=json.dumps(payload).encode(),
+                                 headers={'Content-Type': 'application/json'})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    parts = []
+    finish = None
+    with opener.open(req, timeout=600) as response:
+        for line in response:
+            if not line.startswith(b'data:'):
+                continue
+            raw = line[5:].strip()
+            if raw == b'[DONE]':
+                break
+            event = json.loads(raw)
+            if 'error' in event:
+                raise ValueError(event['error'])
+            if not event.get('choices'):
+                continue
+            choice = event['choices'][0]
+            finish = choice.get('finish_reason') or finish
+            chunk = choice.get('delta', {}).get('content')
+            if chunk:
+                parts.append(chunk)
+                print(chunk, end='', flush=True)
+    print()
+    if not finish:
+        raise ValueError('Stream ended before completion')
+    if finish == 'length':
+        print('Token limit reached. Increase --max-tokens or lower --effort.', file=sys.stderr)
+    if not parts:
+        raise ValueError('The model returned no visible answer')
+    history.extend([messages[-1], dict(role='assistant', content=''.join(parts))])
+
+
+def main():
+    commands = {'remote': 'remote.py', 'server': 'mn5-server'}
+    if len(sys.argv) > 1 and sys.argv[1] in commands:
+        os.execv(sys.executable, [sys.executable, str(HERE / commands[sys.argv[1]]), *sys.argv[2:]])
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        'Start the API with ./mn5-server or use ./mn5 remote HOST to forward an existing server.'))
+    parser.add_argument('-p', '--prompt', help='Print one answer and exit')
+    parser.add_argument('--port', type=int, default=8080)
+    parser.add_argument('--effort', choices=['low', 'high', 'max'], default='low')
+    parser.add_argument('-n', '--max-tokens', type=int, default=4096)
+    parser.add_argument('--status', action='store_true', help='Check the endpoint without generating text')
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535 or not 1 <= args.max_tokens <= 8192:
+        parser.error('Use port 1–65535 and --max-tokens 1–8192')
+    if args.prompt is not None and not args.prompt.strip():
+        parser.error('Provide a nonempty prompt')
+    models = request(args.port, 'v1/models', timeout=10)['data']
+    model = next((m for m in models if m['id'] == PROFILE['model']), None)
+    if not model:
+        raise ValueError('The endpoint does not serve Mistral 5 Nano')
+    if args.status:
+        print(f"{model['id']}  |  {model['max_model_len']:,} positions  |  127.0.0.1:{args.port}")
+        return
+    if args.prompt is not None:
+        return answer(args, [], args.prompt)
+    history = []
+    print('MN5  ·  Mistral 5 Nano  ·  /clear resets the chat  ·  /exit quits')
+    while True:
+        try:
+            text = input('> ').strip()
+        except EOFError:
+            return
+        if text in ('/exit', '/quit'):
+            return
+        if text == '/clear':
+            history.clear()
+        elif text:
+            answer(args, history, text)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except KeyboardInterrupt:
+        print()
+        sys.exit(130)
+    except urllib.error.HTTPError as error:
+        sys.exit(f'MN5 HTTP {error.code} — {error.read(512).decode(errors="replace")}')
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit(f'MN5 — {error}. Check ./mn5-server or your SSH tunnel.')
