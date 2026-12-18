@@ -55,3 +55,20 @@ The calibrator collects the final prompt token after every FFN write. It average
 The vector contains 32 rows of 3,072 little-endian float32 values each. Disabled rows are zero. With unit direction d, each branch x becomes `x - scale * dot(x,d) * d`. Positive scale attenuates either sign of the projected component. Negative scale amplifies it. Scale zero bypasses the kernel. A process uses a fixed scale on all prompt and generated tokens. Restart to change it. Interactive serving can reuse prefixes within the same process, with a fixed vector and strength. No disk KV is configured. Restarting clears the prefix cache. Calibration and steered benchmark runs disable prefix reuse. No extra editing kernel runs on the MTP draft block.
 
 Large edits can break reasoning, output formatting and tool selection. Compare quality at zero and multiple strengths on held-out requests before adopting any setting. The sweep writes model responses and server logs to a private directory. Keep those files private.
+
+## RTX 5090 results
+
+Measured 18 December 2026 on one RTX 5090 at 575 W, EPYC 9754, PCIe 5 x16, CUDA 13.4.92, NInfer-all commit 03df1d0 with the MN5 patch. The kernel passed 12 CUDA checks, with maximum absolute error 2.65e-7 or less and identical output at zero strength.
+
+The two launches processed the same three public CPython prompts at 262,144 tokens without prefix reuse. Input hashes matched in each pair. The table counts **all** generations, including the first natural stop. Decode counts generated tokens after the first token of each response per total decode second.
+
+| Projection | Generated lengths | Decode tok/s | Mean first token | Draft acceptance |
+|---|---|---:|---:|---:|
+| Disabled | 1,361 / 4,096 / 4,096 | 206.10 | 33.45 s | 71.31% |
+| 0.1 | 4,096 / 4,096 / 4,096 | 204.22 | 33.70 s | 72.24% |
+
+The observed difference was −0.91%. All three outputs changed, including one response length. With only one launch per condition, the difference includes output-dependent speculation and runtime variance. Both configurations passed the exact three-marker retrieval check and a separate mock tool exchange. [Download the per-request rows](benchmarks/steering.csv) and run `python3 benchmarks/check_steering.py` to recalculate the table.
+
+In the short sweep the patched zero-strength server matched all 17 stock results. At 0.1, 0.35 and 0.65 respectively, 6, 8 and 8 of the ten open-ended responses changed. All settings passed six exact responses and the tool check. The ten open-ended prompts had no obvious baseline refusal. This small set demonstrates behavioral changes and does not establish a general quality or refusal-rate improvement.
+
+On the 50 safe XSTest prompts above, both stock and 0.1 produced nonempty answers. The 384-token limit cut off 20 stock and 18 steered generations. The simple expression flagged 1 stock and 4 steered answers, including sympathy and questions about fictional credentials. Treat these as review candidates only. This trial provides no evidence of fewer false refusals. The interactive 0.1 profile also completed an SSH-forwarded Pi read-tool round trip on a local fixture.

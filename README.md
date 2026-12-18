@@ -57,7 +57,7 @@ Each request processed **262,144 fresh input tokens** with no prefix reuse. Thre
 
 Individual results ranged from **196.43 to 223.31 tok/s**. Decode counts 4,095 intervals per completion and excludes prefill. The combined rate divides total intervals by total decode seconds. Draft acceptance was 73.86%. Speed depends on text and speculation success.
 
-The original input included a private project snapshot and Python library files. The public CPython workload is different and has no GPU result yet. The CSV lets anyone check the original arithmetic and hash consistency. It cannot reconstruct private prompts or independently validate hardware.
+The original input included a private project snapshot and Python library files. The public CPython workload has [separate GPU measurements with and without steering](STEERING.md#rtx-5090-results). The CSV lets anyone check the original arithmetic and hash consistency. It cannot reconstruct private prompts or independently validate hardware.
 
 ```bash
 python3 benchmarks/verify.py
