@@ -58,3 +58,21 @@ def test_fit_rejects_stale_snapshot(tmp_path, monkeypatch):
     with pytest.raises(FileNotFoundError):
         steering.fit(call, snap, pairs, out, 0, 0, 'model')
     assert not out.exists()
+
+
+def test_sweep_runs_fresh_trials(tmp_path, monkeypatch):
+    import json
+    import sys
+    import sweep
+    path = tmp_path / 'vec'
+    path.write_bytes(array('f', [1]+[0]*(steering.SITES*steering.WIDTH-1)).tobytes())
+    monkeypatch.setattr(mn5, 'check', lambda *_: None)
+    def trial(args, arm, workers, index, folder, write):
+        write(dict(correct=True, index=index))
+    monkeypatch.setattr(mn5, 'trial', trial)
+    monkeypatch.setattr(sys, 'argv', ['sweep.py', '--output', str(tmp_path/'run'),
+                                      '--vector', str(path), '--scales', '0', '.35'])
+    sweep.main()
+    rows = list(map(json.loads, (tmp_path/'run/scores.jsonl').read_text().splitlines()))
+    assert [r['scale'] for r in rows] == [0, .35]
+    assert [r['results'][0]['index'] for r in rows] == [0, 1]

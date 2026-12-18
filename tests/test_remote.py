@@ -16,3 +16,13 @@ def test_tunnel_and_remote_launch():
     args.host = '-V'
     with pytest.raises(ValueError):
         remote.command(args)
+
+
+def test_pi_uses_loopback_and_full_context():
+    from pi_profile import profile
+    provider = profile(8081)['providers']['mn5']
+    assert provider['baseUrl'] == 'http://127.0.0.1:8081/v1'
+    model, = provider['models']
+    assert model['contextWindow'] - model['maxTokens'] == 262144
+    with pytest.raises(ValueError):
+        profile(65536)

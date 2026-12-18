@@ -288,6 +288,11 @@ def trial(args, arm, workers, run, folder, write):
                 raise RuntimeError(f'NInfer startup failed, inspect {log.name}')
             def call(route, payload):
                 return request(port, route, payload)
+            if args.action == 'evaluate':
+                from evaluate import evaluate
+                for item in evaluate(call):
+                    write(item)
+                return
             if args.action == 'fit':
                 steering.fit(call, args.snapshot, args.pairs, args.output, args.first, args.last, PROFILE['model'])
                 return

@@ -82,4 +82,14 @@ python3 remote.py --start /workspace/MN5 gpu --root /workspace/mn5-cache
 python3 remote.py gpu
 ```
 
-Use the same cache directory you prepared on the remote host. Point your OpenAI-compatible client at `http://127.0.0.1:8080/v1`, model `nemochonk-nano`. Wait for `curl -fsS http://127.0.0.1:8080/v1/models` to succeed. Put SSH options before the host, server options after it. Ctrl+C closes the foreground session. SSH disconnects never pause or release a cloud GPU. Check billing separately.
+Use the same cache directory you prepared on the remote host. Point your OpenAI-compatible client at `http://127.0.0.1:8080/v1`, model `nemochonk-nano`. Wait for `curl -fsS http://127.0.0.1:8080/v1/models` to succeed. Put SSH options before the host, server options after it. Press Ctrl+C twice within five seconds if the foreground server asks for confirmation. SSH disconnects never pause or release a cloud GPU. Check billing separately.
+
+## Pi and steering
+
+Run `python3 pi_profile.py` on your client, then start Pi using the isolated provider below. Use `--port` with the profile generator to match a custom tunnel. The local API credential is a placeholder. Keep the port private.
+
+```bash
+PI_CODING_AGENT_DIR="$HOME/.mn5/pi" pi --provider mn5 --model nemochonk-nano --thinking low
+```
+
+[Build and evaluate experimental CUDA steering](STEERING.md) to compare post-FFN projection strengths with the unmodified model. The same profile works over SSH and directly on the GPU host.
