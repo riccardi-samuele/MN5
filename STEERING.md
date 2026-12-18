@@ -1,6 +1,6 @@
 # Directional steering for Nano
 
-MN5 builds a separate NInfer-all executable for Linux x86-64 and SM120a. Stock `serve` keeps using the verified release. Steering is opt-in. The model file stays unchanged. The method is inspired by [ds4 directional steering](https://github.com/antirez/ds4/blob/e87db232f5a69b99e62ae00e659d3d18ff6b69d3/dir-steering/README.md) and [Arditi et al.](https://arxiv.org/abs/2406.11717). The implementation here targets Nano's three FP32 residual branches. Vectors for other models are incompatible.
+MN5 builds a separate NInfer-all executable for Linux x86-64 and SM120a. Stock `serve` keeps using the verified release. Steering is opt-in. The model file stays unchanged. The method is inspired by [ds4 directional steering](https://github.com/antirez/ds4/blob/e87db232f5a69b99e62ae00e659d3d18ff6b69d3/dir-steering/README.md) and [Arditi et al.](https://arxiv.org/abs/2406.11717). MN5 supports two distinct profiles for Nano. Vectors for other models are incompatible.
 
 ## Build on the GPU host
 
@@ -15,9 +15,29 @@ python3 native/build.py -j 4
 python3 native/check.py
 ```
 
-The check compares 12 real CUDA cases with a CPU double-precision reference for 1, 3 and 257 token rows. Increase parallelism only with sufficient CPU RAM. On a shared machine protect the cache from modification by other users.
+The check compares 13 real CUDA cases with a CPU double-precision reference for 1, 3 and 257 token rows. Increase parallelism only with sufficient CPU RAM. On a shared machine protect the cache from modification by other users.
 
-## Fit and compare
+## Rank-three writer projection
+
+After the native build, use one of the following commands. Rebuild if your executable predates writer projection support.
+
+```bash
+./mn5-server --writers
+# Or launch from an SSH client with an updated checkout on the GPU host
+./mn5 remote --start /workspace/MN5 gpu --writers
+```
+
+The first use downloads the [OpenUncensored edit file](https://huggingface.co/OpenUncensored/NemoChonk-Nano-95B-A7B-Uncensored/blob/ebe02149e9b716be26b00563031bbeed35c69ba2/abliteration_edit.safetensors) (1,036,800 bytes). Check the upstream model terms before use. The launcher verifies the digest, geometry and strengths. The runtime verifies orthonormality. Look for `MN5 writer projection active: blocks 8-35, rank 3, strength 1.15` on startup. A new conversation avoids reintroducing previous assistant replies.
+
+The pinned tensor file differs from the rank-two example described in the upstream model card. It contains three directions per block at strength 1.15. The first two represent low and high reasoning effort, the third represents answer substitution. The file metadata describes removing the benign mean and eight leading principal components before orthonormalization.
+
+MN5 numbers the 40 mixer blocks starting at zero. In blocks 8 through 35 inclusive, the kernel computes `y - 1.15 B (Bᵀ y)` for the current mixer or feed-forward update, before the three branch gains and retention terms. Shared and routed outputs use the same basis, so their sum can be projected once. The existing residual and MTP draft block remain untouched. This runtime edit operates on rounded activations and can differ numerically from editing and requantizing the checkpoint. No additional full checkpoint is required.
+
+On a single RTX 5090, a targeted comparison used the same 12 short requests in English and Italian, low effort, temperature zero, seed 42 and a 220-token limit. The earlier post-FFN profile at 0.1 opened all 12 answers with explicit refusals. The writer profile showed zero such openings. These were deliberately refusal-prone prompts, including requests that could merit refusal. The result measures a change in refusal behavior, not an improvement in answer quality or safety. All six short exact-answer checks, the mock tool exchange and one live Pi read-tool call passed. The 256K throughput below applies only to the earlier profile.
+
+## Single-direction contrast profile
+
+### Fit and compare
 
 The repository includes [contrast-v1.f32](vectors/contrast-v1.f32), fitted on a single RTX 5090 using the pinned Nano MXFP4 model. Use this file in place of local.f32 to skip fitting. The native server build is still required. [Provenance](vectors/contrast-v1.f32.json) records the vector and prompt hashes.
 
@@ -48,7 +68,7 @@ python3 report.py runs/steered
 python3 compare.py runs/baseline runs/steered
 ```
 
-## Interpretation
+### Interpretation
 
 The calibrator collects the final prompt token after every FFN write. It averages the three branches, computes the mean difference between refusal-instructed and answer-instructed requests and normalizes each site independently. The 24 example pairs are deliberately ordinary tasks in English and Italian. They measure a contrast in instructions. They do not establish that the learned direction captures spontaneous refusals. Use `--pairs file.json` for custom pairs and `--first 8 --last 23` to fit only a contiguous subset of sites. Indices are zero-based FFN writes, excluding mixer-only stages and the draft block.
 
@@ -58,7 +78,7 @@ Large edits can break reasoning, output formatting and tool selection. Compare q
 
 ## RTX 5090 results
 
-Measured 18 December 2026 on one RTX 5090 at 575 W, EPYC 9754, PCIe 5 x16, CUDA 13.4.92, NInfer-all commit 03df1d0 with the MN5 patch. The kernel passed 12 CUDA checks, with maximum absolute error 2.65e-7 or less and identical output at zero strength.
+Measured 18 December 2026 on one RTX 5090 at 575 W, EPYC 9754, PCIe 5 x16, CUDA 13.4.92, NInfer-all commit 03df1d0 with the MN5 patch. The original kernel passed 12 CUDA checks, with maximum absolute error 2.65e-7 or less and identical output at zero strength.
 
 The two launches processed the same three public CPython prompts at 262,144 tokens without prefix reuse. Input hashes matched in each pair. The table counts **all** generations, including the first natural stop. Decode counts generated tokens after the first token of each response per total decode second.
 

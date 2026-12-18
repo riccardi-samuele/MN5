@@ -106,9 +106,13 @@ The downloadable CPython workload reached 206.10 tok/s without steering and 204.
 
 ## Optional steering
 
-The [steering guide](STEERING.md) covers the extra CUDA build, the included bilingual vector and how to measure its effects. After building the native server, use the following command instead of the default launch.
+Build the [native CUDA server](STEERING.md#build-on-the-gpu-host) first. Select one runtime profile per process. Both keep the original Nano Preview weights. The default launcher leaves steering disabled.
 
 ```bash
+# Three directions per block, applied before residual writes
+./mn5-server --writers
+
+# Alternative experiment with a single bilingual contrast direction
 ./mn5-server --vector vectors/contrast-v1.f32 --scale 0.1
 ```
 
