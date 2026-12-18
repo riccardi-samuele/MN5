@@ -69,3 +69,17 @@ python3 -m pytest -q  # optional, requires pytest
 [The pinned profile](nano.json) selects NInfer-all 2026-12-18.13 and the WaveCut MXFP4 conversion. MN5 uses host expert residency, automatic DMA sharing, 12 CPU workers, FP8 KV cache, one sequence and two MTP drafts with a 0.5 probability floor. The default 270,336 positions leave 8,192 positions beyond the input for generation and speculation.
 
 MN5 provides the launcher, tuned profile, benchmark and reporting tools. The engine, weights and CPython source archive are downloaded separately from their respective publishers. Their terms apply independently.
+
+## Remote GPU
+
+Clone MN5 and run `python3 mn5.py prepare` on your Linux GPU host. Set up a trusted SSH alias such as `gpu` with its user, port, identity and verified host key. On the client, choose one of these commands.
+
+```bash
+# Start the server on the GPU host and forward it to your laptop
+python3 remote.py --start /workspace/MN5 gpu --root /workspace/mn5-cache
+
+# Or connect to an existing server, leaving it running on disconnect
+python3 remote.py gpu
+```
+
+Use the same cache directory you prepared on the remote host. Point your OpenAI-compatible client at `http://127.0.0.1:8080/v1`, model `nemochonk-nano`. Wait for `curl -fsS http://127.0.0.1:8080/v1/models` to succeed. Put SSH options before the host, server options after it. Ctrl+C closes the foreground session. SSH disconnects never pause or release a cloud GPU. Check billing separately.
