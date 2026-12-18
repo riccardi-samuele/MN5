@@ -64,81 +64,103 @@ def binary(root):
     return root / PROFILE['archive'].removesuffix('.tar.zst.001') / 'ninfer-serve'
 
 
+def weight_response(url, offset, size):
+    headers = {'Range': f'bytes={offset}-'} if offset else {}
+    response = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45)
+    try:
+        if response.status == 206:
+            if response.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}':
+                raise ValueError('Unexpected Content-Range for weights')
+        elif response.status == 200:
+            offset = 0  # Origin ignored Range. Never append a full file to an old prefix.
+        else:
+            raise ValueError(f'Unexpected HTTP status {response.status}')
+        length = response.headers.get('Content-Length')
+        if length is not None and int(length) != size - offset:
+            raise ValueError('Incorrect weight download length')
+        return response
+    except BaseException:
+        response.close()
+        raise
+
+
+def stream_weights(url, out, size, runtime, hasher):
+    """Overlap SHA-256 with disk writes and the next read, keeping one hash job in flight."""
+    sha = hashlib.sha256()
+    previous = None
+    last = time.monotonic()
+
+    def update(chunk):
+        nonlocal previous
+        if previous is not None:
+            previous.result()
+        previous = hasher.submit(sha.update, chunk)
+
+    while chunk := out.read(1024**2):
+        update(chunk)
+    for attempt in range(4):
+        if out.tell() == size:
+            break
+        if runtime is not None and runtime.done():
+            runtime.result()
+        try:
+            response = weight_response(url, out.tell(), size)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
+                raise
+        except (OSError, http.client.HTTPException):
+            if attempt == 3:
+                raise
+        else:
+            with response:
+                if response.status == 200 and out.tell():
+                    out.seek(0)
+                    out.truncate()
+                    sha = hashlib.sha256()
+                while True:
+                    try:
+                        chunk = response.read(1024**2)
+                    except (OSError, http.client.HTTPException):
+                        if attempt == 3:
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    if out.tell() + len(chunk) > size:
+                        raise ValueError('Weight download exceeds pinned size')
+                    update(chunk)
+                    if out.write(chunk) != len(chunk):
+                        raise OSError('Short weight write')
+                    if runtime is not None and runtime.done():
+                        runtime.result()
+                        runtime = None
+                    now = time.monotonic()
+                    if now - last >= 10:
+                        print(f'Weights {out.tell()/size:.1%} ({out.tell()/GIB:.2f} GiB)', flush=True)
+                        last = now
+        if out.tell() < size and attempt < 3:
+            time.sleep(2**attempt)
+    if out.tell() != size:
+        raise OSError(f'Incomplete download, retained {out.tell()} bytes')
+    if previous is not None:
+        previous.result()
+    return sha.hexdigest()
+
+
 def fetch_weights(url, path, digest, size, runtime=None):
-    """Stream one pinned file, retaining a contiguous prefix across retries."""
+    """Publish only a complete pinned file. Keep a contiguous prefix across retries."""
     if path.exists():
         check(path, digest)
         return
     partial = path.with_suffix(path.suffix + '.part')
     if partial.is_symlink():
         raise ValueError('Refusing symlinked partial download')
-    started = last = time.monotonic()
-    sha = hashlib.sha256()
-    with partial.open('r+b' if partial.exists() else 'x+b') as out:
+    started = time.monotonic()
+    with partial.open('r+b' if partial.exists() else 'x+b') as out, ThreadPoolExecutor(1) as hasher:
         if os.fstat(out.fileno()).st_size > size:
             raise ValueError(f'Oversized partial download: {partial}')
-        while chunk := out.read(1024**2):
-            sha.update(chunk)
-        for attempt in range(4):
-            offset = out.tell()
-            if offset == size:
-                break
-            if runtime and runtime.done():
-                runtime.result()
-            headers = {'Range': f'bytes={offset}-'} if offset else {}
-            try:
-                response = urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=45)
-            except urllib.error.HTTPError as error:
-                error.close()
-                if error.code not in (408, 429, 500, 502, 503, 504) or attempt == 3:
-                    raise
-            except (OSError, http.client.HTTPException):
-                if attempt == 3:
-                    raise
-            else:
-                with response:
-                    if response.status == 206:
-                        if response.headers.get('Content-Range') != f'bytes {offset}-{size-1}/{size}':
-                            raise ValueError('Unexpected Content-Range for weights')
-                    elif response.status == 200:
-                        offset = 0
-                    else:
-                        raise ValueError(f'Unexpected HTTP status {response.status}')
-                    length = response.headers.get('Content-Length')
-                    if length is not None and int(length) != size - offset:
-                        raise ValueError('Incorrect weight download length')
-                    if not offset and out.tell():
-                        out.seek(0)
-                        out.truncate()
-                        sha = hashlib.sha256()
-                    while True:
-                        try:
-                            chunk = response.read(1024**2)
-                        except (OSError, http.client.HTTPException):
-                            if attempt == 3:
-                                raise
-                            break
-                        if not chunk:
-                            break
-                        if out.tell() + len(chunk) > size:
-                            raise ValueError('Weight download exceeds pinned size')
-                        if out.write(chunk) != len(chunk):
-                            raise OSError('Short weight write')
-                        sha.update(chunk)
-                        if runtime and runtime.done():
-                            runtime.result()
-                            runtime = None
-                        now = time.monotonic()
-                        if now - last >= 10:
-                            print(f'Weights {out.tell()/size:.1%} ({out.tell()/GIB:.2f} GiB)', flush=True)
-                            last = now
-            if out.tell() == size:
-                break
-            if attempt < 3:
-                time.sleep(2**attempt)
-        if out.tell() != size:
-            raise OSError(f'Incomplete download, retained {out.tell()} bytes')
-        if sha.hexdigest() != digest:
+        if stream_weights(url, out, size, runtime, hasher) != digest:
             partial.unlink()
             raise ValueError(f'SHA-256 mismatch: {path}')
         out.flush()

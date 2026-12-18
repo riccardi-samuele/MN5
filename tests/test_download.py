@@ -95,3 +95,45 @@ def test_overlap_runtime(tmp_path, monkeypatch):
     monkeypatch.setitem(mn5.PROFILE, 'bytes', 100)
     monkeypatch.setattr(mn5.shutil, 'disk_usage', lambda _: type('Disk', (), dict(free=10**11)))
     mn5.install(tmp_path, True)
+
+
+def test_hash_runs_off_reader_thread(origin, monkeypatch):
+    url, path, _ = origin
+    real = hashlib.sha256
+    worker_ids = set()
+
+    class Tracker:
+        def __init__(self):
+            self.sha = real()
+
+        def update(self, block):
+            worker_ids.add(threading.get_ident())
+            self.sha.update(block)
+
+        def hexdigest(self):
+            return self.sha.hexdigest()
+
+    monkeypatch.setattr(mn5.hashlib, 'sha256', Tracker)
+    mn5.fetch_weights(url + '/drop', path, SHA, len(DATA))
+    assert len(worker_ids) == 1 and threading.get_ident() not in worker_ids
+
+
+def test_preparation_fails_before_network_on_runtime_error(origin):
+    from concurrent.futures import Future
+    url, path, calls = origin
+    runtime = Future()
+    runtime.set_exception(RuntimeError('failed runtime'))
+    with pytest.raises(RuntimeError, match='failed runtime'):
+        mn5.fetch_weights(url, path, SHA, len(DATA), runtime)
+    assert not calls and not path.exists()
+
+
+def test_runtime_only_avoids_refetch(tmp_path, monkeypatch):
+    exe = mn5.binary(tmp_path)
+    exe.parent.mkdir()
+    exe.touch()
+    monkeypatch.setattr(mn5, 'fetch', lambda *_: pytest.fail('network'))
+    verified = []
+    monkeypatch.setattr(mn5, 'verify_build', verified.append)
+    mn5.install_runtime(tmp_path)
+    assert verified == [tmp_path]
