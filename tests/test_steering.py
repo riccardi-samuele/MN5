@@ -37,7 +37,11 @@ def test_native_isolation(tmp_path, monkeypatch):
     args.scale = .5
     cmd, env = mn5.launch_config(args, 'mtp2', 12, 8080)
     assert env['MN5_SCALE'] == '0.5' and env['MN5_VECTOR'] == str(args.vector)
-    assert '--no-prefix-reuse' in cmd and 'MN5_CAPTURE' not in env
+    assert '--no-prefix-reuse' not in cmd and '--disk-kv-path' not in cmd
+    assert 'MN5_CAPTURE' not in env
+    args.action = 'run'
+    cmd, _ = mn5.launch_config(args, 'mtp2', 12, 8080)
+    assert '--no-prefix-reuse' in cmd
 
 
 def test_fit_rejects_stale_snapshot(tmp_path, monkeypatch):

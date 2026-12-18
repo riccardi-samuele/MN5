@@ -256,7 +256,10 @@ def launch_config(args, arm, workers, port):
             raise RuntimeError('Build the MN5 server first with python3 native/build.py')
         if args.vector and args.scale:
             env.update(MN5_VECTOR=str(args.vector.resolve()), MN5_SCALE=str(args.scale))
-            cmd.append('--no-prefix-reuse')
+            # Interactive sessions share only the current process's fixed profile.
+            # No disk KV or slot persistence is configured by this launcher.
+            if args.action != 'serve':
+                cmd.append('--no-prefix-reuse')
         if args.action == 'fit':
             env['MN5_CAPTURE'] = str(args.snapshot)
             cmd.append('--no-prefix-reuse')
