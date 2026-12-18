@@ -126,3 +126,9 @@ Build the [native CUDA server](STEERING.md#build-on-the-gpu-host) first. Select 
 ## Credits
 
 [Mistral AI](https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview) released Nano. [WaveCut](https://github.com/iamwavecut/ninfer-all) provides NInfer-all and the MXFP4 conversion. [DwarfStar](https://github.com/antirez/ds4) inspired the terminal workflow and directional steering approach. [nano.json](nano.json) records the exact runtime release, artifact revision and checksums.
+
+## License
+
+MN5's original code and documentation are available under the [MIT License](LICENSE). Keep the copyright and license notice when redistributing copies or substantial portions. If you share results, please credit Samuele Riccardi and link to [MN5](https://github.com/riccardi-samuele/MN5).
+
+NInfer-all, model weights, conversions and third-party steering data retain their own licenses and terms.
