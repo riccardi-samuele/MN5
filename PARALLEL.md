@@ -4,6 +4,10 @@ See [two-agent traces and CPU experiments](PARALLEL_TRACES.md) for Pi request be
 
 Research note, 19 December 2026. A session is a conversation maintained by a client. A lane is an active generation inside one server. Several Pi processes can share a one-lane server and still spend most of their time waiting if their model calls overlap.
 
+## Implementation status
+
+The launcher now supports `--sessions 2` and `--sessions 4`. See [usage](README.md#parallel-sessions) and [GPU results](PARALLEL_RESULTS.md). The design and thresholds below were recorded before the trials.
+
 ## Proposed first implementation
 
 Keep the current one-lane 256K profile as the reference. Give two lanes the first engineering trial. Start one engine and keep the existing loopback address, SSH transport, model ID and Pi provider. Maintain histories in the clients. Configure capacity at startup. Allow the engine to batch ready decode rows as requests enter and leave. Never start a second copy of the model on the same GPU.
@@ -97,7 +101,7 @@ These papers evaluate different systems. Their performance gains cannot be added
 
 ## Reproducible decision protocol
 
-No multi-client MN5 measurements on the 5090 are claimed here. The following is a proposed experiment. Run in a dedicated test window. Leave the interactive session alone.
+The following is the original qualification protocol. The [initial GPU results](PARALLEL_RESULTS.md) cover a subset of it. Run in a dedicated test window. Leave the interactive session alone.
 
 1. **Freeze the environment.** Record revision, artifact digest, steering vector digest and strength, reasoning effort, sampling, CPU affinity, power, PCIe width under load, DMA policy, cache budget, GPU memory and selected span. Use the same host, server build and tokenizer. Start with the native writers profile for Pi. Compare stock separately. Count input and output tokens including hidden reasoning. Do not retain private prompts.
 2. **Screen cheaply.** Compare one configured lane against two with just one client, then two clients against both capacities. Use explicit MTP2 first. Compare MTP1 and plain on the two-lane finalist. Include an idle-to-busy-to-idle transition within a long response. Observe actual draft counts. The existing single-client benchmark assumes drafts whenever enabled and needs a different validator for a batched run.

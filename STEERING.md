@@ -4,7 +4,7 @@ MN5 builds a separate NInfer-all executable for Linux x86-64 and SM120a. Stock `
 
 ## Build on the GPU host
 
-The commands below assume the default cache. With a custom cache, give every command that uses the model or source the same `--root`. Use a dedicated cache directory. The builder regenerates two translation units and two headers in its private checkout from the pinned upstream commit. It never needs a GitHub access token.
+The commands below assume the default cache. With a custom cache, give every command that uses the model or source the same `--root`. Use a dedicated cache directory. The builder regenerates the patched model and scheduler sources and headers in its private checkout from the pinned upstream commit. It never needs a GitHub access token.
 
 Use a CUDA **development** toolkit with nvcc and cuBLAS, NVTX and CCCL headers. The validation host used Ubuntu 24.04, GCC 13 and CUDA 13.4. A driver or the CUDA 13.0 toolkit alone is insufficient. See [upstream build prerequisites](https://github.com/iamwavecut/ninfer-all/blob/03df1d06a62860dc10dacfdbb822c17b4684e7e3/docs/build-linux.md). Install the following system packages on Ubuntu with the toolkit already installed.
 

@@ -1,0 +1,150 @@
+[
+  {
+    "run": 0,
+    "sessions": 2,
+    "case": "retrieval",
+    "rows": [
+      {
+        "prompt": 262144,
+        "requested": 4096,
+        "hits": [
+          true,
+          true,
+          true
+        ],
+        "input_hash": "f27d180f09de9729fd00a296b4f5a0ae2d553a3c33d7b1a086abf8390c3a85b3",
+        "exact": true,
+        "generated": 272,
+        "stop": "eos",
+        "prompt_ms": 33077.359159
+      },
+      {
+        "prompt": 262144,
+        "requested": 4096,
+        "hits": [
+          true,
+          true,
+          true
+        ],
+        "input_hash": "055278fb5e6ada4fdf9210ac9b7ccd34fffb4362924299e5847170e3d876a757",
+        "exact": true,
+        "generated": 212,
+        "stop": "eos",
+        "prompt_ms": 65766.0853
+      }
+    ],
+    "peak_active": 2,
+    "wall": 69.55422489997,
+    "seed": 279525222775851
+  },
+  {
+    "run": 0,
+    "sessions": 4,
+    "case": "retrieval",
+    "rows": [
+      {
+        "prompt": 262144,
+        "requested": 4096,
+        "hits": [
+          true,
+          true,
+          true
+        ],
+        "input_hash": "c43e4070fb80c5108a5ee5910305654d40eeaa80ecea1f00007f38501e16927b",
+        "exact": true,
+        "generated": 324,
+        "stop": "eos",
+        "prompt_ms": 137476.794053
+      },
+      {
+        "prompt": 262144,
+        "requested": 4096,
+        "hits": [
+          true,
+          true,
+          true
+        ],
+        "input_hash": "66295a6e29394c6ef9c16f5c4fe43f9731cb935318e791c73518783fa7f7513e",
+        "exact": true,
+        "generated": 309,
+        "stop": "eos",
+        "prompt_ms": 102653.164266
+      },
+      {
+        "prompt": 262144,
+        "requested": 4096,
+        "hits": [
+          true,
+          true,
+          true
+        ],
+        "input_hash": "7f1579bba2d41b5ec9c20d99ada186ccc3cf5e9159d27a48f1273218e8d8a239",
+        "exact": true,
+        "generated": 191,
+        "stop": "eos",
+        "prompt_ms": 34102.396203
+      },
+      {
+        "prompt": 262144,
+        "requested": 4096,
+        "hits": [
+          true,
+          true,
+          true
+        ],
+        "input_hash": "77e70f4b60f19ea1fafb86be09be664bce3af5f4a3c1ddbd909d71d12977ca7c",
+        "exact": true,
+        "generated": 191,
+        "stop": "eos",
+        "prompt_ms": 68594.715848
+      }
+    ],
+    "peak_active": 4,
+    "wall": 141.09124594007153,
+    "seed": 224095845910808
+  },
+  {
+    "mode": "cold",
+    "wall": 70.75546322204173,
+    "rows": [
+      {
+        "cached": 0,
+        "fresh": 262144,
+        "generated": 332,
+        "exact": true,
+        "foreign": false,
+        "truncated": false
+      },
+      {
+        "cached": 0,
+        "fresh": 262144,
+        "generated": 319,
+        "exact": true,
+        "foreign": false,
+        "truncated": false
+      }
+    ]
+  },
+  {
+    "mode": "repeat",
+    "wall": 2.8282624259591103,
+    "rows": [
+      {
+        "cached": 262143,
+        "fresh": 1,
+        "generated": 332,
+        "exact": true,
+        "foreign": false,
+        "truncated": false
+      },
+      {
+        "cached": 262143,
+        "fresh": 1,
+        "generated": 319,
+        "exact": true,
+        "foreign": false,
+        "truncated": false
+      }
+    ]
+  }
+]

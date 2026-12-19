@@ -43,8 +43,18 @@ def patch_parallel(root):
         // Otherwise reducing a step also multiplies its frequency under contention.
         if (mn5_policy.interactive && !r.branches && r.media.empty()) {
             const auto span = std::min(instance.executor->prompt_step(), prefill_state_at(r) - r.prefilled);
-            return std::min(128u, prefill_delay(decode_rounds_per_prefill,
-                            instance.executor->options().prefill_chunk, span));
+            const auto delay = prefill_delay(decode_rounds_per_prefill,
+                                             instance.executor->options().prefill_chunk, span);
+            if (delay <= 128u) return delay;
+            // Keep the original cadence for short tails. Never postpone a
+            // prefill indefinitely when new short requests join the batch.
+            for (const Slot& s : slots) {
+                if (!s.request || !s.request->decoding) continue;
+                const auto& active = *s.request;
+                if (active.output.model_token_budget_remaining(active.budget->remaining()) > 256u)
+                    return 128u;
+            }
+            return std::min(256u, delay);
         }
         return prefill_delay(decode_rounds_per_prefill, instance.executor->options().prefill_chunk,'''),
             ('                shared_prefill_step(prefilling);',
