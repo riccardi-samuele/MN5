@@ -92,6 +92,9 @@ def test_sustained_validates_counts(monkeypatch):
     assert [r['cached'] for r in result['rows']] == [9, 9]
     assert [r['generated'] for r in result['rows']] == [4096, 4096]
     assert [r['generated'] for r in result['primed']] == [2, 2]
+    quad = parallel.sustained(8080, list(range(40)), 10, limit=1024, clients=4)
+    assert len(quad['rows']) == 4 and len(quad['primed']) == 4
+    assert all(r['generated'] == 1024 and r['cached'] == 9 for r in quad['rows'])
     monkeypatch.setattr(parallel, 'request', lambda *args: dict(truncated=True, timings={}))
     with pytest.raises(RuntimeError, match='Invalid context'):
         parallel.sustained(8080, list(range(20)), 10)
@@ -103,3 +106,20 @@ def test_remote_sessions():
     args = Namespace(port=8080, remote_port=8080, ssh_port=None, host='gpu', start='/workspace/MN5',
                      server_args=['--sessions', '2', '--interactive', '--writers'])
     assert shlex.split(remote.command(args)[-1])[-4:] == args.server_args
+
+
+def test_reject_short_corpus(tmp_path, monkeypatch):
+    file = tmp_path / 'fixture.txt'
+    file.write_text('text')
+    monkeypatch.setattr(parallel, 'request', lambda *_: dict(tokens=[1, 2, 3]))
+    with pytest.raises(ValueError, match='disjoint'):
+        parallel.deep_requests(8080, file, size=1, clients=4)
+
+
+def test_wrong_marker_is_not_a_pass(monkeypatch):
+    def stream(port, body, ready, seen):
+        ready()
+        return dict(start=1, first=2, visible=3, last=5, end=6, text='wrong',
+                    reasoning='', generated=100)
+    monkeypatch.setattr(parallel, 'stream', stream)
+    assert not any(r['isolated'] for r in parallel.pair(8080)['rows'])

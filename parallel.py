@@ -1,4 +1,4 @@
-"""Measure two synthetic conversations against a running loopback MN5 server."""
+"""Measure synthetic conversations against a running loopback MN5 server."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -95,29 +95,29 @@ def pair(port, padding=0, limit=512, prefix=0, delay=0):
                 generated_per_wall_second=sum(r['generated'] for r in rows)/wall)
 
 
-def deep_pair(port, path, size=262144, sustain=False, limit=4096):
-    """Two cold, disjoint slices of the public token corpus with independent markers."""
+def deep_requests(port, path, size=262144, sustain=False, limit=4096, clients=2):
+    """Use disjoint slices of the public corpus for active clients."""
     data = path.read_text(encoding='utf-8')
     corpus = []
-    barrier = threading.Barrier(2)
+    barrier = threading.Barrier(clients)
     def call(route, payload):
         if route == 'completion' and not sustain:
             barrier.wait(timeout=60)
         return request(port, route, payload)
     for start in range(0, len(data), 128000):
         corpus.extend(call('tokenize', dict(content=data[start:start+128000], parse_special=False))['tokens'])
-        if len(corpus) >= size * 2:
+        if len(corpus) >= size * clients:
             break
-    if len(corpus) < size * 2:
-        raise ValueError('Need two disjoint corpus slices')
+    if len(corpus) < size * clients:
+        raise ValueError('Insufficient disjoint corpus slices')
     if sustain:
-        return sustained(port, corpus, size, limit)
+        return sustained(port, corpus, size, limit, clients)
     seed = secrets.randbits(48)
     def run(i):
         return retrieval(call, corpus[i*size:(i+1)*size], size, seed+i, limit=limit)
-    with ThreadPoolExecutor(2) as pool:
+    with ThreadPoolExecutor(clients) as pool:
         started = time.monotonic()
-        tasks = [pool.submit(run, i) for i in range(2)]
+        tasks = [pool.submit(run, i) for i in range(clients)]
         peak = 0
         while not all(t.done() for t in tasks):
             slots = request(port, 'slots')
@@ -127,11 +127,11 @@ def deep_pair(port, path, size=262144, sustain=False, limit=4096):
     return dict(case='retrieval', rows=rows, peak_active=peak, wall=time.monotonic()-started, seed=seed)
 
 
-def sustained(port, corpus, size, limit=4096):
-    """Prime independent prompts then time a synchronized pair, checking real reuse."""
+def sustained(port, corpus, size, limit=4096, clients=2):
+    """Prime independent prompts then time synchronized requests, checking real reuse."""
     def call(route, payload):
         return request(port, route, payload)
-    ids = [prompt(call, corpus[i*size:(i+1)*size], size, 3+i) for i in range(2)]
+    ids = [prompt(call, corpus[i*size:(i+1)*size], size, (3, 4, 0, 1)[i]) for i in range(clients)]
     def complete(i, limit):
         result = call('completion', dict(prompt=ids[i], n_predict=limit, temperature=0,
                                         seed=42, stream=False, cache_prompt=True))
@@ -143,15 +143,15 @@ def sustained(port, corpus, size, limit=4096):
                     decode_ms=t['predicted_ms'], tps=t['predicted_per_second'],
                     accepted=t.get('draft_n_accepted'), proposed=t.get('draft_n'),
                     stop=result['stop_type'])
-    primed = [complete(i, 2) for i in range(2)]
-    barrier = threading.Barrier(2)
+    primed = [complete(i, 2) for i in range(clients)]
+    barrier = threading.Barrier(clients)
     def run(i):
         barrier.wait(timeout=30)
         start = time.monotonic()
         result = complete(i, limit)
         return dict(result, start=start, end=time.monotonic())
-    with ThreadPoolExecutor(2) as pool:
-        rows = list(pool.map(run, range(2)))
+    with ThreadPoolExecutor(clients) as pool:
+        rows = list(pool.map(run, range(clients)))
     start = min(r['start'] for r in rows)
     for r in rows:
         r['start'] -= start
@@ -166,11 +166,14 @@ def main():
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--runs', type=int, default=1, choices=range(1, 31))
     parser.add_argument('--tokens', type=int, help='Per client, default 512 or 4096 with --deep')
-    parser.add_argument('--deep', type=Path, metavar='CORPUS', help='Run only two 256K retrieval tests')
-    parser.add_argument('--sustain', action='store_true', help='With --deep, prime and decode two long prompts')
+    parser.add_argument('--clients', type=int, choices=(2, 4), default=2, help='Deep test clients')
+    parser.add_argument('--deep', type=Path, metavar='CORPUS', help='Run only 256K retrieval tests')
+    parser.add_argument('--sustain', action='store_true', help='With --deep, prime and decode long prompts')
     parser.add_argument('--fork-delay', type=float, metavar='SECONDS',
                         help='Run only the shared prefix case, staggering B by 0 to 30 seconds')
     args = parser.parse_args()
+    if args.clients != 2 and not args.deep:
+        parser.error('--clients 4 requires --deep')
     if args.fork_delay is not None and (args.deep or not 0 <= args.fork_delay <= 30):
         parser.error('Choose a valid --fork-delay without --deep')
     if args.sustain and not args.deep:
@@ -184,7 +187,8 @@ def main():
         parser.error('Run on an idle server')
     for run in range(args.runs):
         if args.deep:
-            result = deep_pair(args.port, args.deep, sustain=args.sustain, limit=args.tokens)
+            result = deep_requests(args.port, args.deep, sustain=args.sustain,
+                                   limit=args.tokens, clients=args.clients)
             print(json.dumps(dict(run=run, sessions=len(slots), **result)), flush=True)
             if args.sustain:
                 if any(r['generated'] != args.tokens or r['cached'] < 0.9*r['prompt'] for r in result['rows']):
