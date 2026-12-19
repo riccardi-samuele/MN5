@@ -20,11 +20,28 @@ def profile(port):
     }}}
 
 
+def install_extension(directory):
+    source = Path(__file__).with_name('mn5-context.ts')
+    target = directory / 'extensions' / source.name
+    target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if target.is_symlink() and target.resolve() == source.resolve():
+        return target
+    if target.is_symlink() or target.exists():
+        raise FileExistsError(f'Refusing to overwrite {target}')
+    target.symlink_to(source.resolve())
+    return target
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--dir', type=Path, default=Path.home()/'.mn5/pi')
+    parser.add_argument('--extension-only', action='store_true',
+                        help='Link the MN5 extension without touching models.json')
     args = parser.parse_args()
+    if args.extension_only:
+        print(install_extension(args.dir))
+        raise SystemExit
     data = profile(args.port)
     args.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     file = args.dir/'models.json'
@@ -34,3 +51,4 @@ if __name__ == '__main__':
         with file.open('x') as out:
             json.dump(data, out, indent=2)
     print(file)
+    print(install_extension(args.dir))

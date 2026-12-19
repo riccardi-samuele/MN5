@@ -125,6 +125,26 @@ PI_CODING_AGENT_DIR="$HOME/.mn5/pi" pi --provider mn5 --model nemochonk-nano --t
 
 For another forwarded port, pass `--port` to the profile generator. If you already have a different profile there, use `--dir` and set `PI_CODING_AGENT_DIR` to the same directory.
 
+The generator links `mn5-context.ts` from this checkout. Keep the checkout in place.
+To add just the extension to an existing Pi profile, run
+`python3 pi_profile.py --extension-only --dir "$HOME/.pi/agent"` and restart Pi or use `/reload`.
+
+For `mn5/nemochonk-nano`, the extension shortens older `bash` and `read` results
+in outgoing requests. It prioritizes the latest 96,000 characters, then budgets
+192,000 characters for older results with a 12,000-character cap per text block.
+Each block keeps up to 384 characters even after the budget runs out. The model
+can request a smaller range for missing details. Session files retain full results.
+These are character budgets and cannot guarantee that a request fits the token window.
+
+On Pi 0.82.1, a response cut short by the length limit followed by a successful
+automatic threshold compaction gets one continuation per user request. Pending
+messages take priority. Pi handles overflow retries itself. Manual compaction and
+completed responses do not trigger continuation.
+
+Run the offline checks with Node 22.23 and the Pi CLI using
+`node --experimental-strip-types --test tests/pi-context.test.mjs` and
+`PI_TEST_BIN="$(command -v pi)" python3 -m pytest -q tests/test_pi_context.py`.
+
 ## HTTP API
 
 Use `http://127.0.0.1:8080/v1` as the base URL and `nemochonk-nano` as the model ID. The server listens on loopback without authentication. Keep the port private and use SSH for remote access.
