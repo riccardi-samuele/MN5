@@ -250,11 +250,20 @@ def verify_build(root):
     print(version.strip(), flush=True)
 
 
-def command(root, arm, workers, capacity, port):
+def session_options(parser):
+    parser.add_argument('--sessions', type=int, choices=(1, 2, 4), default=1,
+                        help='Simultaneous generations in one server (default 1)')
+    parser.add_argument('--draft', choices=('mtp2', 'mtp1', 'plain'), default='mtp2',
+                        help='Speculation profile for serve (default mtp2)')
+
+
+def command(root, arm, workers, capacity, port, sessions=1):
+    if sessions not in (1, 2, 4):
+        raise ValueError('Expected 1, 2 or 4 sessions')
     drafts, floor = PROFILE['arms'][arm]
     args = [str(binary(root)), str(root / PROFILE['weights']), '--model-id', PROFILE['model'],
             '--host', '127.0.0.1', '--port', str(port), '--max-context', str(capacity),
-            '--max-concurrency', '1', '--expert-residency', 'host', '--kv-dtype', 'fp8',
+            '--max-concurrency', str(sessions), '--expert-residency', 'host', '--kv-dtype', 'fp8',
             '--expert-dma-share', 'auto', '--expert-cpu-threads', str(workers)]
     if not drafts:
         return args + ['--spec', 'none']
@@ -422,7 +431,7 @@ def case_ids(suite, size, run):
 
 
 def launch_config(args, arm, workers, port):
-    cmd = command(args.root, arm, workers, args.capacity, port)
+    cmd = command(args.root, arm, workers, args.capacity, port, getattr(args, 'sessions', 1))
     env = {k: v for k, v in os.environ.items() if not k.startswith('MN5_')}
     env['CUDA_VISIBLE_DEVICES'] = '0'
     if args.action == 'serve':
@@ -532,7 +541,7 @@ def hardware():
 def serve(args, *, prepare=False):
     args.capacity = 270336
     args.root = args.root.resolve()
-    cmd, env = launch_config(args, 'mtp2', 12, args.port)
+    cmd, env = launch_config(args, getattr(args, 'draft', 'mtp2'), 12, args.port)
     weights = args.root / PROFILE['weights']
     if prepare and (not weights.exists() or not Path(cmd[0]).exists()):
         if not shutil.which('nvidia-smi') or 'GPU 0:' not in subprocess.run(
@@ -568,7 +577,10 @@ def main():
     parser.add_argument('--pairs', type=Path, default=HERE / 'pairs.json')
     parser.add_argument('--first', type=int, default=0)
     parser.add_argument('--last', type=int, default=31)
+    session_options(parser)
     args = parser.parse_args()
+    if args.action != 'serve' and (args.sessions != 1 or args.draft != 'mtp2'):
+        parser.error('--sessions and --draft require serve')
     if args.writers:
         if args.action not in ('serve', 'run') or args.vector or args.scale is not None:
             parser.error('--writers requires serve or run and excludes --vector and --scale')

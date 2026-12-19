@@ -70,3 +70,18 @@ def test_server_prepares_once(monkeypatch, tmp_path):
     for _ in range(2):
         mn5.serve(args, prepare=True)
     assert calls == [True, '9000', 'runtime', 'weights', '9000']
+
+
+def test_parallel_profiles(tmp_path):
+    import pytest
+    for sessions in (1, 2, 4):
+        args = Namespace(root=tmp_path, action='serve', capacity=270336, native=False, sessions=sessions)
+        for arm in ('plain', 'mtp1', 'mtp2'):
+            cmd, env = mn5.launch_config(args, arm, 12, 8080)
+            assert cmd[cmd.index('--max-concurrency')+1] == str(sessions)
+            assert cmd[cmd.index('--max-context')+1] == '270336'
+            assert cmd[cmd.index('--spec')+1] == ('none' if arm == 'plain' else 'mtp')
+            assert 'MN5_CAPTURE' not in env
+    with pytest.raises(ValueError):
+        mn5.command(tmp_path, 'plain', 12, 270336, 8080, 0)
+    assert subprocess.run([mn5.HERE/'mn5-server', '--sessions', '0'], capture_output=True).returncode == 2

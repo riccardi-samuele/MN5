@@ -15,6 +15,7 @@ parser.add_argument('--trust-cache', action='store_true',
 parser.add_argument('--writers', action='store_true', help='Use the pinned rank-3 OpenUncensored projection (native build)')
 parser.add_argument('--vector', type=Path, help='Steering vector for the native build')
 parser.add_argument('--scale', type=float, help='Projection strength between -1 and 1')
+mn5.session_options(parser)
 args = parser.parse_args()
 if sys.version_info < (3, 11):
     parser.error('MN5 needs Python 3.11 or later')
