@@ -4,7 +4,7 @@
 
 MN5 runs one conversation at a time. The default profile leaves room for **262,144 input tokens** and **8,192 output tokens**. It keeps experts in system RAM, uses an FP8 KV cache and verifies two MTP draft tokens at a time. [NInfer-all](https://github.com/iamwavecut/ninfer-all) provides the inference engine. MN5 supplies the launcher, model profile, benchmarks and optional CUDA steering.
 
-[Quick start](#quick-start) · [Terminal](#everyday-use) · [Remote GPU](#remote-gpu) · [Pi](#use-with-pi) · [API](#http-api) · [Benchmarks](BENCHMARKS.md) · [Steering](STEERING.md)
+[Quick start](#quick-start) · [Terminal](#everyday-use) · [Remote GPU](#remote-gpu) · [Pi](#use-with-pi) · [API](#http-api) · [Benchmarks](BENCHMARKS.md) · [Steering](STEERING.md) · [Parallel sessions research](PARALLEL.md)
 
 ## Quick start
 
