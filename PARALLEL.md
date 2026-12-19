@@ -1,5 +1,7 @@
 # Concurrent Pi sessions on one RTX 5090
 
+See [two-agent traces and CPU experiments](PARALLEL_TRACES.md) for Pi request behavior, checkpoint alignment and workload-dependent speculation.
+
 Research note, 19 December 2026. A session is a conversation maintained by a client. A lane is an active generation inside one server. Several Pi processes can share a one-lane server and still spend most of their time waiting if their model calls overlap.
 
 ## Proposed first implementation
