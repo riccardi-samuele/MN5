@@ -25,6 +25,7 @@ args.action = 'serve'
 if args.writers and (args.vector or args.scale is not None):
     parser.error('Choose either --writers or --vector with --scale')
 args.native = args.writers or args.vector is not None
+mn5.validate_sessions(parser, args)
 try:
     if args.vector or args.scale is not None:
         if not args.vector or args.scale is None or not -1 <= args.scale <= 1:

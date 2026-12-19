@@ -250,7 +250,22 @@ def verify_build(root):
     print(version.strip(), flush=True)
 
 
+def validate_sessions(parser, args):
+    if args.action != 'serve' and (args.sessions != 1 or args.draft != 'mtp2'):
+        parser.error('--sessions and --draft require serve')
+    if args.interactive or args.refresh_drafts:
+        if args.action != 'serve' or args.sessions == 1:
+            parser.error('Native parallel options require serve and --sessions 2 or 4')
+        if args.refresh_drafts and args.draft == 'plain':
+            parser.error('--refresh-drafts requires MTP')
+        args.native = True
+
+
 def session_options(parser):
+    parser.add_argument('--interactive', action='store_true',
+                        help='Native adaptive prefill and shared prefix checkpoints')
+    parser.add_argument('--refresh-drafts', action='store_true',
+                        help='Experimental native MTP re-probe every 256 eligible batched steps')
     parser.add_argument('--sessions', type=int, choices=(1, 2, 4), default=1,
                         help='Simultaneous generations in one server (default 1)')
     parser.add_argument('--draft', choices=('mtp2', 'mtp1', 'plain'), default='mtp2',
@@ -442,6 +457,13 @@ def launch_config(args, arm, workers, port):
         cmd[0] = str(args.root / ('source-' + steering.REV) / 'build/apps/ninfer-serve')
         if not os.access(cmd[0], os.X_OK):
             raise RuntimeError('Build the MN5 server first with python3 native/build.py')
+        for flag, key in [('interactive', 'MN5_INTERACTIVE_V1'), ('refresh_drafts', 'MN5_REFRESH_V1')]:
+            if getattr(args, flag, False):
+                import mmap
+                with open(cmd[0], 'rb') as exe, mmap.mmap(exe.fileno(), 0, access=mmap.ACCESS_READ) as data:
+                    if data.find(key.encode()) == -1:
+                        raise RuntimeError('Rebuild with python3 native/build.py for parallel scheduling')
+                env[key] = '1'
         if getattr(args, 'writers', False):
             import writers
             writers.verify_binary(Path(cmd[0]))
@@ -579,8 +601,7 @@ def main():
     parser.add_argument('--last', type=int, default=31)
     session_options(parser)
     args = parser.parse_args()
-    if args.action != 'serve' and (args.sessions != 1 or args.draft != 'mtp2'):
-        parser.error('--sessions and --draft require serve')
+    validate_sessions(parser, args)
     if args.writers:
         if args.action not in ('serve', 'run') or args.vector or args.scale is not None:
             parser.error('--writers requires serve or run and excludes --vector and --scale')

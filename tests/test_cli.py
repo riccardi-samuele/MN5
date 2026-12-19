@@ -13,6 +13,11 @@ def test_chat_client(tmp_path):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == '/slots':
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'[{"is_processing":true},{"is_processing":false}]')
+                return
             assert self.path == '/v1/models'
             self.send_response(200)
             self.end_headers()
@@ -37,7 +42,8 @@ def test_chat_client(tmp_path):
             return subprocess.run([mn5.HERE/'mn5', '--port', str(http.server_port), *options],
                                   cwd=tmp_path, input=text, capture_output=True, text=True, timeout=5)
         try:
-            assert '270,336' in run('--status').stdout
+            status = run('--status').stdout
+            assert '270,336' in status and '1/2 slots busy' in status
             assert run('-p', 'one').stdout == 'hello\n'
             assert run(text='a\nb\n/clear\nc\n/exit\n').returncode == 0
             assert [len(m) for m in messages] == [1, 1, 3, 1]

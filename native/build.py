@@ -8,7 +8,74 @@ REV = '03df1d06a62860dc10dacfdbb822c17b4684e7e3'
 HERE = Path(__file__).resolve().parent
 
 
+def patch_parallel(root):
+    folder = root / 'src/runtime/engine'
+    shutil.copyfile(HERE / 'parallel.h', folder / 'mn5_parallel.h')
+    share = (HERE / 'share.inc').read_text()
+    edits = {
+        'engine/sequence_core.cpp': [
+            ('#include "runtime/engine/mistral5_core.h"',
+             '#include "runtime/engine/mn5_parallel.h"\n#include "runtime/engine/mistral5_core.h"'),
+            ('    runtime::BatchSpeculationGate batch_gate;',
+             '    mn5_parallel::Policy mn5_policy{std::is_same_v<Instance, Mistral5Instance>};\n'
+             '    runtime::BatchSpeculationGate batch_gate;'),
+            ('    bool admit() {', share + '    bool admit() {'),
+            ('        r.seen_publication = store.publication();\n        place_departure(r, reused);',
+             '        r.seen_publication = store.publication();\n        place_departure(r, reused);\n'
+             '        mn5_share(r);'),
+            ('        return std::min(instance.executor->prompt_step(), until - r.prefilled);',
+             '''        const auto n = std::min(instance.executor->prompt_step(), until - r.prefilled);
+        if (!mn5_policy.interactive || r.branches || !r.media.empty()) return n;
+        const bool competing = std::any_of(slots.begin(), slots.end(), [](const Slot& s) {
+            return s.request && s.request->decoding;
+        });
+        return mn5_policy.size(n, competing);'''),
+            ('        return prefill_delay(decode_rounds_per_prefill, instance.executor->options().prefill_chunk,',
+             '''        // Keep the cadence separate from the maximum uninterrupted GPU work.
+        // Otherwise reducing a step also multiplies its frequency under contention.
+        if (mn5_policy.interactive && !r.branches && r.media.empty()) {
+            const auto span = std::min(instance.executor->prompt_step(), prefill_state_at(r) - r.prefilled);
+            return std::min(128u, prefill_delay(decode_rounds_per_prefill,
+                            instance.executor->options().prefill_chunk, span));
+        }
+        return prefill_delay(decode_rounds_per_prefill, instance.executor->options().prefill_chunk,'''),
+            ('                shared_prefill_step(prefilling);',
+             '''                const bool timed = decoding && mn5_policy.interactive &&
+                                   !prefilling->branches && prefilling->media.empty();
+                const auto before = prefilling->prefilled;
+                const auto begin = timed ? Clock::now() : Clock::time_point{};
+                shared_prefill_step(prefilling);
+                if (timed && prefilling->prefilled > before && prefilling->reused <= before) {
+                    mn5_policy.observe(prefilling->prefilled - before, seconds(begin, Clock::now()));
+                }'''),
+            ('            if (shares_store(*request)) { continue; }',
+             '            if (shares_store(*request) || mn5_pending(*lead, *request)) { continue; }'),
+            ('        if (batch_gated && !batch_gate.speculates(decoding)) {',
+             '        if (batch_gated && mn5_policy.reprobe(decoding)) batch_gate.mn5_restart(decoding);\n'
+             '        if (batch_gated && !batch_gate.speculates(decoding)) {')],
+        'contract/mtp_adaptive.h': [
+            ('class BatchSpeculationGate final {\npublic:',
+             '''class BatchSpeculationGate final {
+public:
+    void mn5_restart(std::size_t rows) {
+        if (rows >= 2 && rows <= gates_.size()) {
+            gates_[rows - 1] = SpeculationGate{};
+            gates_[rows - 1].start(true, false);
+        }
+    }''')]}
+    for rel, changes in edits.items():
+        name = 'src/runtime/' + rel
+        src = subprocess.check_output(['git', 'show', REV + ':' + name], cwd=root, text=True)
+        for old, new in changes:
+            if src.count(old) != 1:
+                raise RuntimeError('Unexpected scheduler layout: ' + old)
+            src = src.replace(old, new)
+        if (root / name).read_text() != src:
+            (root / name).write_text(src)
+
+
 def patch(root):
+    patch_parallel(root)
     folder = root / 'src/models/mistral5'
     for name in ('project.cuh', 'steering.h', 'writers.cuh', 'writer_launch.cuh'):
         shutil.copyfile(HERE / name, folder / ('mn5_' + name))

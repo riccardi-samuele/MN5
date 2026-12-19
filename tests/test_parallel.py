@@ -1,0 +1,80 @@
+from argparse import Namespace
+import json
+import shutil
+import subprocess
+
+import pytest
+
+import mn5
+import parallel
+
+
+def test_native_profiles_are_opt_in(tmp_path, monkeypatch):
+    args = Namespace(action='serve', root=tmp_path, sessions=2, native=True, vector=None,
+                     interactive=True, refresh_drafts=True, capacity=270336)
+    binary = tmp_path / ('source-' + mn5.steering.REV) / 'build/apps/ninfer-serve'
+    binary.parent.mkdir(parents=True)
+    binary.write_bytes(b'old')
+    binary.chmod(0o700)
+    with pytest.raises(RuntimeError, match='Rebuild'):
+        mn5.launch_config(args, 'mtp2', 12, 8080)
+    binary.write_bytes(b'MN5_INTERACTIVE_V1 MN5_REFRESH_V1')
+    _, env = mn5.launch_config(args, 'mtp2', 12, 8080)
+    assert env['MN5_INTERACTIVE_V1'] == env['MN5_REFRESH_V1'] == '1'
+    args.interactive = args.refresh_drafts = False
+    monkeypatch.setenv('MN5_INTERACTIVE_V1', '1')
+    _, env = mn5.launch_config(args, 'mtp2', 12, 8080)
+    assert 'MN5_INTERACTIVE_V1' not in env and 'MN5_REFRESH_V1' not in env
+
+
+@pytest.mark.parametrize('args', [['--interactive'], ['--sessions', '2', '--refresh-drafts', '--draft', 'plain']])
+def test_bad_options(args):
+    p = subprocess.run([mn5.HERE/'mn5-server', *args], capture_output=True)
+    assert p.returncode == 2
+
+
+def test_synthetic_pair(monkeypatch):
+    def stream(port, body, ready, seen):
+        ready()
+        seen.set()
+        answer = body['messages'][-1]['content'].split()[1].rstrip('.')
+        return dict(start=1, first=2, visible=3, last=5, end=6, text=answer,
+                    reasoning='', generated=100)
+    monkeypatch.setattr(parallel, 'stream', stream)
+    for padding in (0, 100):
+        result = parallel.pair(8080, padding)
+        assert all(r['isolated'] and r['ttfv'] == 2 for r in result['rows'])
+        assert result['visible_overlap'] == 2
+        assert result['generated_per_wall_second'] == 40
+        assert 'reasoning' not in json.dumps(result)
+
+
+def test_policy(tmp_path):
+    if not shutil.which('c++'):
+        pytest.skip('no C++ compiler')
+    exe = tmp_path / 'policy'
+    subprocess.run(['c++', '-std=c++20', '-I', mn5.HERE/'native', '-x', 'c++', '-', '-o', exe],
+                   input=r"""
+#include "parallel.h"
+#include <cassert>
+int main() {
+    mn5_parallel::Policy p(true);
+    p.interactive = p.refresh = true;
+    assert(p.size(16384, false) == 16384);
+    assert(p.size(16384, true) == 2048);
+    assert(p.size(127, true) == 127);
+    p.observe(2048, .45);
+    p.observe(1024, .55);
+    p.observe(512, .60);
+    assert(p.limit == 512);
+    for (int i=0; i<3; ++i) p.observe(512, .1);
+    assert(p.limit == 1024);
+    for (int i=0; i<256; ++i) {
+        assert(!p.reprobe(2));
+        assert(!p.reprobe(1));
+    }
+    assert(p.reprobe(2));
+    assert(!p.reprobe(3));
+}
+""", text=True, check=True)
+    subprocess.run([exe], check=True)

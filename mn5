@@ -73,7 +73,15 @@ def main():
     if not model:
         raise ValueError('The endpoint does not serve Mistral 5 Nano')
     if args.status:
-        print(f"{model['id']}  |  {model['max_model_len']:,} positions  |  127.0.0.1:{args.port}")
+        status = f"{model['id']}  |  {model['max_model_len']:,} positions  |  127.0.0.1:{args.port}"
+        try:
+            slots = request(args.port, 'slots', timeout=5)
+            if isinstance(slots, list) and slots:
+                busy = sum(bool(slot['is_processing']) for slot in slots)
+                status += f'  |  {busy}/{len(slots)} slots busy'
+        except (OSError, KeyError, TypeError, ValueError):
+            pass  # Some proxies expose only /v1.
+        print(status)
         return
     if args.prompt is not None:
         return answer(args, [], args.prompt)
