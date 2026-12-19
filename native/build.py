@@ -19,6 +19,14 @@ def patch_parallel(root):
             ('    runtime::BatchSpeculationGate batch_gate;',
              '    mn5_parallel::Policy mn5_policy{std::is_same_v<Instance, Mistral5Instance>};\n'
              '    runtime::BatchSpeculationGate batch_gate;'),
+            ('        // Shared prefixes worth an image of their own: a declared or structural boundary.','''        // An ordinary repeat must feed its last token for logits. An endpoint
+        // at prompt_n cannot serve it, forcing a replay from a much older image.
+        if (impl_->mn5_policy.interactive && impl_->reuse_prefixes && request->reusable &&
+            !request->disposable && !options.execution.branches && request->media.empty() &&
+            request->anchor_at == prompt_n && prompt_n >= 2048) {
+            request->anchor_at = prompt_n - 1;
+        }
+        // Shared prefixes worth an image of their own: a declared or structural boundary.'''),
             ('    bool admit() {', share + '    bool admit() {'),
             ('        r.seen_publication = store.publication();\n        place_departure(r, reused);',
              '        r.seen_publication = store.publication();\n        place_departure(r, reused);\n'

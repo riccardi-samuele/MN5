@@ -95,7 +95,7 @@ def pair(port, padding=0, limit=512, prefix=0, delay=0):
                 generated_per_wall_second=sum(r['generated'] for r in rows)/wall)
 
 
-def deep_pair(port, path, size=262144, sustain=False):
+def deep_pair(port, path, size=262144, sustain=False, limit=4096):
     """Two cold, disjoint slices of the public token corpus with independent markers."""
     data = path.read_text(encoding='utf-8')
     corpus = []
@@ -111,10 +111,10 @@ def deep_pair(port, path, size=262144, sustain=False):
     if len(corpus) < size * 2:
         raise ValueError('Need two disjoint corpus slices')
     if sustain:
-        return sustained(port, corpus, size)
+        return sustained(port, corpus, size, limit)
     seed = secrets.randbits(48)
     def run(i):
-        return retrieval(call, corpus[i*size:(i+1)*size], size, seed+i, limit=4096)
+        return retrieval(call, corpus[i*size:(i+1)*size], size, seed+i, limit=limit)
     with ThreadPoolExecutor(2) as pool:
         started = time.monotonic()
         tasks = [pool.submit(run, i) for i in range(2)]
@@ -127,7 +127,7 @@ def deep_pair(port, path, size=262144, sustain=False):
     return dict(case='retrieval', rows=rows, peak_active=peak, wall=time.monotonic()-started, seed=seed)
 
 
-def sustained(port, corpus, size):
+def sustained(port, corpus, size, limit=4096):
     """Prime independent prompts then time a synchronized pair, checking real reuse."""
     def call(route, payload):
         return request(port, route, payload)
@@ -148,7 +148,7 @@ def sustained(port, corpus, size):
     def run(i):
         barrier.wait(timeout=30)
         start = time.monotonic()
-        result = complete(i, 4096)
+        result = complete(i, limit)
         return dict(result, start=start, end=time.monotonic())
     with ThreadPoolExecutor(2) as pool:
         rows = list(pool.map(run, range(2)))
@@ -157,7 +157,7 @@ def sustained(port, corpus, size):
         r['start'] -= start
         r['end'] -= start
     wall = max(r['end'] for r in rows)
-    return dict(case='sustained', primed=primed, rows=rows, wall=wall,
+    return dict(case='sustained', requested=limit, primed=primed, rows=rows, wall=wall,
                 generated_per_wall_second=sum(r['generated'] for r in rows)/wall)
 
 
@@ -165,7 +165,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=8080)
     parser.add_argument('--runs', type=int, default=1, choices=range(1, 31))
-    parser.add_argument('--tokens', type=int, default=512)
+    parser.add_argument('--tokens', type=int, help='Per client, default 512 or 4096 with --deep')
     parser.add_argument('--deep', type=Path, metavar='CORPUS', help='Run only two 256K retrieval tests')
     parser.add_argument('--sustain', action='store_true', help='With --deep, prime and decode two long prompts')
     parser.add_argument('--fork-delay', type=float, metavar='SECONDS',
@@ -175,6 +175,8 @@ def main():
         parser.error('Choose a valid --fork-delay without --deep')
     if args.sustain and not args.deep:
         parser.error('--sustain needs --deep CORPUS')
+    if args.tokens is None:
+        args.tokens = 4096 if args.deep else 512
     if not 1 <= args.port <= 65535 or not 128 <= args.tokens <= 8192:
         parser.error('Invalid port or token count')
     slots = request(args.port, 'slots')
@@ -182,10 +184,10 @@ def main():
         parser.error('Run on an idle server')
     for run in range(args.runs):
         if args.deep:
-            result = deep_pair(args.port, args.deep, sustain=args.sustain)
+            result = deep_pair(args.port, args.deep, sustain=args.sustain, limit=args.tokens)
             print(json.dumps(dict(run=run, sessions=len(slots), **result)), flush=True)
             if args.sustain:
-                if any(r['generated'] != 4096 or r['cached'] < 0.9*r['prompt'] for r in result['rows']):
+                if any(r['generated'] != args.tokens or r['cached'] < 0.9*r['prompt'] for r in result['rows']):
                     raise SystemExit('Early stop or insufficient cache reuse')
             elif not all(row['exact'] for row in result['rows']):
                 raise SystemExit('Exact retrieval failed')

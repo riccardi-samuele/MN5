@@ -78,3 +78,28 @@ int main() {
 }
 """, text=True, check=True)
     subprocess.run([exe], check=True)
+
+
+def test_sustained_validates_counts(monkeypatch):
+    monkeypatch.setattr(parallel, 'prompt', lambda call, corpus, size, case: [case]*size)
+    def request(port, route, payload):
+        n = payload['n_predict']
+        return dict(truncated=False, stop_type='limit', tokens_predicted=n,
+                    timings=dict(prompt_n=1, cache_n=len(payload['prompt'])-1,
+                                 predicted_n=n, predicted_ms=25, predicted_per_second=100))
+    monkeypatch.setattr(parallel, 'request', request)
+    result = parallel.sustained(8080, list(range(20)), 10)
+    assert [r['cached'] for r in result['rows']] == [9, 9]
+    assert [r['generated'] for r in result['rows']] == [4096, 4096]
+    assert [r['generated'] for r in result['primed']] == [2, 2]
+    monkeypatch.setattr(parallel, 'request', lambda *args: dict(truncated=True, timings={}))
+    with pytest.raises(RuntimeError, match='Invalid context'):
+        parallel.sustained(8080, list(range(20)), 10)
+
+
+def test_remote_sessions():
+    import shlex
+    import remote
+    args = Namespace(port=8080, remote_port=8080, ssh_port=None, host='gpu', start='/workspace/MN5',
+                     server_args=['--sessions', '2', '--interactive', '--writers'])
+    assert shlex.split(remote.command(args)[-1])[-4:] == args.server_args
