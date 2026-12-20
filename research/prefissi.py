@@ -7,8 +7,6 @@ import json
 from pathlib import Path
 import subprocess
 
-import tiktoken
-
 ROOT = Path(__file__).resolve().parents[1]
 TEKKEN = '27aeaa4a09f008272de4fb4636d39e11822ac0fe6b6c7431344a191d8f1bb70c'
 CORPUS = 'ea73a355522f0ee337924038b538fd2f8a0e0b280284b715b288cfd45412667d'
@@ -47,6 +45,8 @@ def verified(path, digest):
 
 
 def tokenizer(path):
+    import tiktoken
+
     data = json.loads(verified(path, TEKKEN))
     config = data['config']
     offset = config['default_num_special_tokens']
