@@ -101,3 +101,18 @@ def test_real_read_batch_with_pi():
     assert len(calls) == 2
     results = calls[1]['messages'][-6:]
     assert [len(r['content']) for r in results] == [12000, 12000] + [24000]*4
+
+
+def test_measured_peaks_and_simultaneous_grants():
+    from research.incroci import DATA, groups, pressure, read
+
+    rows = read(DATA)
+    data = groups(rows[::-1])
+    assert sum(r['calls'] for r in rows) == 2520
+    assert pressure(data[4, 'current'], 2) == (4222, 4884, 45, 6752)
+    assert pressure(data[4, 'protected'], 2) == (5470, 6394, 45, 8848)
+    assert pressure(data[4, 'full'], 2) == (7716, 8934, 8, 12656)
+    assert pressure(data[4, 'full'], 0)[2] == 45
+    for bad in (rows[:-1], [*rows, rows[0]], [dict(rows[0], peak=0), *rows[1:]]):
+        with pytest.raises(ValueError):
+            groups(bad)
