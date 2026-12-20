@@ -2,6 +2,8 @@
 
 20 dicembre 2026 · [Primo studio sul contesto](contesto.md) · [Concorrenza](parallelismo.md) · [Simulatore](capacita2.py) · [Test](../tests/test_capacita2.py)
 
+**Aggiornamento dopo la pubblicazione della [release 2026-12-20.3](https://github.com/iamwavecut/ninfer-all/releases/tag/2026-12-20.3).** Le tabelle iniziali mantengono il riferimento `2026-12-20.2` per confrontabilità. La [variante con stati condivisi](#stati-condivisi-nella-release-2026-12-203) cambia l'esito di un carico misto da 16 slot. Le prove con una sola sequenza o senza bozze conservano gli stessi costi di stato nel simulatore.
+
 **Proverei prima otto richieste da 262.144 token oppure sedici da 131.072, senza bozze, con 8.192 token di uscita ciascuna.** Su NInfer `47d3a96` con pool esplicito, questi due carichi richiedono rispettivamente 10.832 e 11.168 MiB di pagine KV. La differenza fra i due è piccola anche includendo gli stati fissi. Se serve un milione di posizioni, partirei da una richiesta lunga e sette brevi. **Otto finestre piene da un milione sono impossibili in FP8 su 32 GiB** anche togliendo tutti i pesi e le bozze. Le sole pagine richiedono 41.984 MiB. Sedici richiedono 83.968 MiB.
 
 **Osservazione locale.** Il massimo dimostrato rimane [quattro storie da 262.144 token](../PARALLEL_RESULTS.md#four-slots) sulla build derivata da `03df1d0` con MTP2. Il log indica 7.166 MiB di stato massimo. Qui non sono stati caricati pesi, avviati server o eseguite misure GPU. Le tabelle successive combinano conti sui sorgenti e ipotesi dichiarate. I parametri da 8 o 16 slot riguardano direttamente `ninfer-serve`. Il [launcher MN5](../mn5.py#L264-L285) ammette 1, 2 o 4.
@@ -127,3 +129,37 @@ Per otto finestre piene da 1M senza bozze, `rk2v4-e8` richiede 22.528 MiB di sol
 - **Carico omogeneo.** Dopo i casi brevi del [primo piano](parallelismo.md) provare su `47d3a96` le opzioni `--max-concurrency 8 --max-context 270336 --kv-page-budget 10832 --spec none --prefill-chunk 2048` oppure `--max-concurrency 16 --max-context 139264 --kv-page-budget 11168 --spec none --prefill-chunk 2048`, sostituendo le opzioni equivalenti e togliendo i parametri delle bozze. Sono minimi teorici di pagine a 2 MiB. Ricalcolarli se cambia la granularità. Ripetere senza pool e con il blocco automatico, una variazione alla volta.
 - **Carico misto.** Con 8 slot, capacità 1.048.576 e pool 8.192 MiB, inviare prima una piena e sette da 65.536 + 8.192 senza bozze. Ripetere con MTP2, prevedendo attesa, poi con pool 9.860 MiB. Provare ordine inverso e cancellazione della lunga. Controllare tempi di ammissione e restituzione delle pagine. Per provare davvero la sovrapposizione, predisporre anche un gruppo con prefissi riusabili e uscita lunga, verificando che la prima generazione sia ancora attiva all'inizio dell'ultima.
 - **Scarto.** Interrompere l'aumento alla prima perdita di correttezza, troncamento, errore di memoria o fallback incompatibile con la prova. Registrare quante richieste hanno raggiunto il decode insieme e quante hanno aspettato. Ripetere a freddo, a caldo e dopo rotazione. Confermare il profilo solo se aumenta i compiti corretti completati per ora entro il limite di latenza del caso d'uso, rispetto a due e quattro slot sulla stessa macchina.
+
+## Stati condivisi nella release 2026-12-20.3
+
+**Con 16 slot la sola modifica alla memoria di verifica libera circa 786 MiB per MTP2.** Con le ipotesi precedenti la combinazione di una finestra piena e quindici richieste da 32.768 token più 8.192 di uscita passa da un deficit di 310 MiB a un avanzo di 476 MiB, mantenendo l'obiettivo di 8 GiB di cache degli esperti. È un confronto condizionato, con poca tolleranza a differenze di workspace, pesi e memoria disponibile.
+
+Nella [release 2026-12-20.2](https://github.com/iamwavecut/ninfer-all/blob/47d3a96b6885c2fd3e97ac75f94f75832d6988cd/src/models/mistral5/executor.cpp#L447-L479) le immagini intermedie sono riservate per ogni slot. Quando supererebbero 1 GiB, si conserva una sola riga per slot e in alcuni casi si ripete il calcolo. Con MTP2 questo accade al diciannovesimo slot. Per questo motivo la differenza di memoria fra le due release diminuisce all'improvviso a 19.
+
+Nel [nuovo motore](https://github.com/iamwavecut/ninfer-all/blob/28179d612263a4f756d507947fef58e177e11abf/src/runtime/engine/mistral5_core.cpp#L218-L226), la [funzione verification_rows](https://github.com/iamwavecut/ninfer-all/blob/28179d612263a4f756d507947fef58e177e11abf/src/runtime/contract/draft_round.h#L8-L26) calcola il picco di un singolo giro. Con un decoder attivo vale la larghezza completa, con due o tre al massimo una bozza per decoder e da quattro in su zero. Per S slot e D bozze positive, senza lookup, occorrono quindi `max(D, min(S, 3))` righe in tutto. Ogni richiesta mantiene anche lo stato corrente e un checkpoint. [Il buffer condiviso](https://github.com/iamwavecut/ninfer-all/blob/28179d612263a4f756d507947fef58e177e11abf/src/models/mistral5/executor.cpp#L444-L459) contiene stati intermedi di verifica. I contenuti delle storie restano distinti. Se si attiva anche il lookup, la larghezza è la maggiore fra i due tipi di bozza. Il simulatore qui assume lookup spento.
+
+Per isolare la modifica ho usato FP8, MTP2, capacità per slot 1.048.576, 2.048 × 8, 6.400 MiB di pesi, cache obiettivo 8.192 MiB, margine aggiuntivo 1.024 MiB e pagine da 2 MiB. Le due colonne a destra sono massimi del simulatore, arrotondati per difetto a pagine intere e limitati dalla somma delle finestre. Tutte le quantità sono in MiB.
+
+| Slot | Stato fisso .2 | Stato fisso .3 | Risparmio | Pool massimo .2 | Pool massimo .3 |
+|---:|---:|---:|---:|---:|---:|
+| 1 | 108,40 | 108,40 | 0 | 6.528 | 6.528 |
+| 2 | 216,80 | 162,60 | 54,20 | 11.664 | 11.718 |
+| 4 | 433,59 | 298,10 | 135,50 | 11.444 | 11.578 |
+| 8 | 867,19 | 514,89 | 352,29 | 11.002 | 11.354 |
+| 16 | 1.734,38 | 948,49 | 785,89 | 10.118 | 10.904 |
+| 18 | 1.951,17 | 1.056,88 | 894,29 | 9.898 | 10.792 |
+| 19 | 1.544,68 | 1.111,08 | 433,59 | 10.302 | 10.736 |
+| 32 | 2.601,56 | 1.815,67 | 785,89 | 9.220 | 10.006 |
+| 64 | 5.203,12 | 3.550,05 | 1.653,08 | 6.554 | 8.206 |
+
+Il budget di pagine necessario per lo stesso gruppo di richieste rimane invariato. Si amplia lo spazio dove può entrare quel budget. La quarta riga rende particolarmente interessante misurare la coda da otto quando i client si alternano fra strumenti e generazione. A sedici, il punto delicato è verificare il margine del pool da 10.428 MiB e le latenze durante un prefill da 1M. La tabella non dimostra l'avvio di un servizio con 64 generazioni utili in parallelo.
+
+Ho compilato la funzione C++ del tag sulla CPU e confrontato le righe con [state_bytes](capacita2.py) per 1–64 slot e larghezze 0–3. Tutte le 256 combinazioni coincidono. Il [test locale](../tests/test_capacita2.py) enumera anche i giri possibili. Per ricalcolare i due massimi e provare il budget misto usare i seguenti comandi.
+
+```bash
+python3 research/capacita2.py --slots 16 --mtp 2 --release 2026-12-20.2
+python3 research/capacita2.py --slots 16 --mtp 2 --release 2026-12-20.3
+python3 research/capacita2.py --slots 16 --mtp 2 --release 2026-12-20.3 --pool-mib 10428
+```
+
+Per una prova corretta usare le build originali dei due tag, con le stesse impostazioni esplicite e un profilo senza bozze come controllo. Il nuovo [percorso BF16 per RTX A6000](https://github.com/iamwavecut/ninfer-all/blob/28179d612263a4f756d507947fef58e177e11abf/src/models/mistral5/executor.cpp#L1141-L1152) non si applica al nome RTX 5090. Per la parte nativa MN5 ho ricontrollato gli agganci testuali di [build.py](../native/build.py). Anche con il tag .3 si ritrovano 10/10 sostituzioni dello scheduler, 1/1 del gate MTP e solo 6/8 dell'esecutore. Restano da adattare le due scritture dei blocchi mixer e FFN. L'aggiornamento del runtime del servizio richiede anche versioni e digest coerenti.
