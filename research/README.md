@@ -1,5 +1,9 @@
 # MN5 su una RTX 5090. Dove investire la prossima ora di GPU
 
+**[Secondo studio · Nuove prove su Pi, cold start, qualità e memoria](secondo.md)**
+
+La seconda edizione estende le prove a dieci sezioni di CPython, confronta 240 scenari di lettura, aggiunge un banco di qualità in italiano e ricalcola i limiti con NInfer 2026-12-20.3. Il testo seguente conserva il riferimento iniziale.
+
 Studio del 20 dicembre 2026 · [MN5 di riferimento](https://github.com/riccardi-samuele/MN5/tree/b80161f) · Mistral 5 Nano Preview · NInfer-all `03df1d0` · una RTX 5090 da 32 GB con esperti in RAM · terminale, API locale e Pi.
 
 **La prima ottimizzazione da provare per un agente di coding è evitare di rielaborare la storia dopo ogni strumento.** Per una domanda su un repository appena aperto pesa soprattutto il tempo al primo token. Se si cambia spesso macchina, predisporre i pesi può far guadagnare minuti prima ancora che inizi l'inferenza. Per un problema difficile, il primo intervento è rendere verificabile il livello di ragionamento richiesto al modello. Sono obiettivi diversi e richiedono misure diverse.

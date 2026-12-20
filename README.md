@@ -6,7 +6,7 @@ MN5 serves one conversation by default. Use [parallel sessions](#parallel-sessio
 
 [Quick start](#quick-start) · [Terminal](#everyday-use) · [Remote GPU](#remote-gpu) · [Pi](#use-with-pi) · [API](#http-api) · [Benchmarks](BENCHMARKS.md) · [Steering](STEERING.md) · [Parallel sessions research](PARALLEL.md)
 
-[Optimization study in Italian](research/README.md) covers speed, startup, answer quality, context length and concurrency. It includes offline measurements, a memory calculator and test workloads for a dedicated GPU host.
+[Optimization study in Italian](research/README.md) covers speed, startup, answer quality, context length and concurrency. It includes offline measurements, a memory calculator and test workloads for a dedicated GPU host. The [second study](research/secondo.md) adds Pi tool replays, paired reasoning tasks and memory estimates for NInfer 2026-12-20.3.
 
 ## Quick start
 
