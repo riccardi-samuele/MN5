@@ -155,6 +155,13 @@ def compare(previous, current):
     return common, len(current) - (len(previous) if common == len(previous) else 0)
 
 
+def check_template(binary, bodies):
+    rows = (json.dumps([body, list(pieces(body))], ensure_ascii=False) for body in bodies)
+    count = subprocess.check_output([binary], text=True, input='\n'.join(rows)+'\n')
+    if int(count) != len(bodies):
+        raise ValueError('Incomplete template comparison')
+
+
 def study(bodies, encode, blocks, pack):
     previous = []
     peak = total = new_only = anchor = intact = rewrites = 0
@@ -209,6 +216,7 @@ def main():
     parser.add_argument('--policy', choices=POLICIES)
     parser.add_argument('--parts', type=int, nargs='+', choices=range(10), default=[0],
                         help='Disjoint sections of the public corpus, each 24 x 24000 characters')
+    parser.add_argument('--check-template', help='Path to compiled template.cpp, run from NInfer root')
     parser.add_argument('--port', type=int, help='Also send one selected history to an idle local MN5')
     args = parser.parse_args()
     if args.port is not None and (not 1 <= args.port <= 65535 or not args.pack or not args.policy
@@ -222,6 +230,8 @@ def main():
             calls = capture(blocks, pack)
             for policy in ([args.policy] if args.policy else POLICIES):
                 bodies = list(variants(calls, policy, blocks, pack))
+                if args.check_template:
+                    check_template(args.check_template, bodies)
                 result = study(bodies, encode, blocks, pack)
                 print(json.dumps(dict(part=part, pack=pack, policy=policy, **result)), flush=True)
                 if args.port:
