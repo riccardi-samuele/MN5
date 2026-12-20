@@ -6,6 +6,8 @@ MN5 serves one conversation by default. Use [parallel sessions](#parallel-sessio
 
 [Quick start](#quick-start) · [Terminal](#everyday-use) · [Remote GPU](#remote-gpu) · [Pi](#use-with-pi) · [API](#http-api) · [Benchmarks](BENCHMARKS.md) · [Steering](STEERING.md) · [Parallel sessions research](PARALLEL.md)
 
+[Optimization study in Italian](research/README.md) covers speed, startup, answer quality, context length and concurrency. It includes offline measurements, a memory calculator and test workloads for a dedicated GPU host.
+
 ## Quick start
 
 On the GPU machine, install Python 3.11 or later, Git, curl, GNU tar and zstd. On Ubuntu 24.04 with a working NVIDIA driver, run the following.
@@ -92,7 +94,7 @@ The native loop guard checks for repeated passages every 512 reasoning tokens an
 ./mn5 --effort high -n 8192 --thinking-budget 2048
 ```
 
-With the chat API, set `thinking_budget` to a positive integer to override the default cap for one request. The answer reserve still applies. The engine limits this reserve to the smaller of 3,072 and the greater of 64 or one third of available output capacity, rounded down. Effort controls the model's preference independently. Pi's medium maps to high and xhigh maps to max on the pinned runtime. Local and SSH clients use the same server policy.
+With the chat API, set `thinking_budget` to a positive integer to override the default cap for one request. The answer reserve still applies. The engine limits this reserve to the smaller of 3,072 and the greater of 64 or one third of available output capacity, rounded down. Effort controls the model's preference independently. The pinned runtime maps incoming `medium` to `high` and `xhigh` to `max`. With the generated profile, Pi 0.82.1 sends `high` for both `xhigh` and `max` before the server sees the request. See the [Pi profile comparison](research/pi.md) or use `./mn5 --effort max -n 8192` to request maximum effort directly. Local and SSH clients use the same server policy.
 
 ## Remote GPU
 
