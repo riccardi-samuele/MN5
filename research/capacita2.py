@@ -1,10 +1,25 @@
-"""Simulazione offline per Nano FP8, 47d3a96, pool KV esplicito, cache esperti automatica."""
+"""Nano FP8, pool KV esplicito, cache esperti automatica, senza lookup."""
 import argparse
 
 if __package__:
     from .capacita import MAX_CONTEXT, MIB, RECURRENT, fixed_bytes, page_bytes, positive, request_bytes
 else:
     from capacita import MAX_CONTEXT, MIB, RECURRENT, fixed_bytes, page_bytes, positive, request_bytes
+
+
+BASE = '2026-12-20.2'
+SHARED = '2026-12-20.3'
+
+
+def state_bytes(slots, mtp, release):
+    """Stato corrente e checkpoint per slot, più le righe per verificare le bozze."""
+    if release == BASE:
+        return fixed_bytes(slots, mtp)
+    if release != SHARED:
+        raise ValueError('Release non supportata')
+    # 28179d6 draft_round.h, un decoder usa tutta la larghezza, due o tre una bozza ciascuno.
+    rows = max(mtp, min(slots, 3)) if mtp else 0
+    return (2*slots + rows) * (RECURRENT + (6144 if mtp else 0))
 
 
 def scores(capacity, chunk):
@@ -30,12 +45,12 @@ def workspace(capacity, mtp, chunk, chunks):
 
 
 def ceiling(capacity, slots, mtp, chunk, chunks, gpu_mib, weights_mib, cache_mib, other_mib,
-            granule_mib=2):
+            granule_mib=2, release=BASE):
     """Massimo pool entro tutte le ipotesi, in byte. Negativo se mancano già i fondi fissi."""
     granule = granule_mib * MIB
     counts = slots * (2 if mtp else 1)
     fixed = (weights_mib + cache_mib + other_mib + 320 + 2 * 1632 + counts) * MIB
-    remaining = gpu_mib * MIB - fixed - fixed_bytes(slots, mtp)
+    remaining = gpu_mib * MIB - fixed - state_bytes(slots, mtp, release)
     room = remaining - workspace(capacity, mtp, chunk, chunks)
     whole = page_bytes(capacity, capacity, 'fp8', mtp, granule)
     return min(slots * whole, room // granule * granule)
@@ -61,6 +76,7 @@ def max_prompt(capacity, slots, mtp, output, pool, full, granule=2*MIB):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--release', choices=(BASE, SHARED), default=BASE)
     parser.add_argument('--slots', type=positive, default=8)
     parser.add_argument('--capacity', type=positive, default=MAX_CONTEXT)
     parser.add_argument('--mtp', type=int, choices=[0, 2], default=0)
@@ -82,13 +98,13 @@ def main():
     granule = a.granule_mib * MIB
     whole = page_bytes(a.capacity, a.capacity, 'fp8', a.mtp, granule)
     limit = ceiling(a.capacity, a.slots, a.mtp, a.chunk, a.chunks, a.gpu_mib, weights,
-                    a.cache_mib, a.other_mib, a.granule_mib)
+                    a.cache_mib, a.other_mib, a.granule_mib, a.release)
     pool = a.pool_mib * MIB // granule * granule if a.pool_mib else limit
-    print('Simulazione condizionata, MiB')
+    print(f'Simulazione condizionata, MiB, NInfer {a.release}')
     print(f'pesi {weights}, cache richiesta {a.cache_mib}, extra {a.other_mib}')
     print(f'indice {scores(a.capacity, a.chunk)/MIB:.2f} incluso nel workspace '
           f'{workspace(a.capacity, a.mtp, a.chunk, a.chunks)/MIB:.2f}')
-    print(f'stato fisso {fixed_bytes(a.slots, a.mtp)/MIB:.2f}, KV per slot pieno {whole//MIB}')
+    print(f'stato fisso {state_bytes(a.slots, a.mtp, a.release)/MIB:.2f}, KV per slot pieno {whole//MIB}')
     print(f'pool massimo utile {limit//MIB}, KV per tutti pieni {a.slots*whole//MIB}')
     if pool < whole or pool > limit:
         parser.error('Nessuna soluzione per questo pool entro le ipotesi')
