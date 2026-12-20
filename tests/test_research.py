@@ -16,7 +16,7 @@ def test_nano_sequence_state():
     assert full_bytes(1048576, 5, 'fp8', 2) > 32 * GIB
 
 
-@pytest.mark.parametrize('capacity', [4096, 139264, 270336, 532480, 1048576])
+@pytest.mark.parametrize('capacity', [4096, 11971, 139264, 270336, 532480, 1048576])
 @pytest.mark.parametrize('mtp', [0, 1, 2])
 def test_pool_granules_against_enumeration(capacity, mtp):
     # Independent reference, count distinct physical pages touched by any plane.
@@ -24,7 +24,7 @@ def test_pool_granules_against_enumeration(capacity, mtp):
         touched = set()
         start = 0
         for width in [656] * 8 + ([1280] if mtp else []):
-            tile = len(range(0, length, 256)) * 256
+            tile = min(capacity, len(range(0, length, 256)) * 256)
             if tile:
                 last = start + tile * width - 1
                 touched.update(range(start // (2*MIB), last // (2*MIB) + 1))
@@ -34,7 +34,9 @@ def test_pool_granules_against_enumeration(capacity, mtp):
 
 def test_pool_reserves_output_and_drafts():
     assert request_bytes(270336, 262144, 8192, 'fp8', 2) == 1684 * MIB
-    assert request_bytes(1048576, 4095, 1, 'fp8', 2) == page_bytes(1048576, 4100, 'fp8', 2)
+    # One more prompt token crosses the 1536-position tile after the four extra positions.
+    assert request_bytes(1048576, 1531, 1, 'fp8', 2) == 18 * MIB
+    assert request_bytes(1048576, 1532, 1, 'fp8', 2) == 20 * MIB
     with pytest.raises(ValueError):
         request_bytes(270336, 262145, 8192, 'fp8', 2)
 
